@@ -35,8 +35,9 @@ function useCaseImagePreview(image: CaseImage) {
     renewalAttempted.current = null
     void query.refetch()
   }
-  function onImageError() {
-    if (!url || !update({ failed: true, loaded: false })) return
+  function onImageError(options?: { preserveDisplay?: boolean }) {
+    const preserve = options?.preserveDisplay === true
+    if (!url || !update({ failed: !preserve, loaded: preserve, ...(preserve ? { textureRecovery: true } : {}) })) return
     if (renewalAttempted.current !== owner) {
       renewalAttempted.current = owner
       void query.refetch()

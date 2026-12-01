@@ -1,60 +1,88 @@
 "use client"
 
-import { Crosshair, Hand, Maximize2, Minimize2, RotateCcw, ZoomIn, ZoomOut } from "lucide-react"
-import { useTranslations } from "next-intl"
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react"
+import { Plus, Minus } from "lucide-react"
+import { useFormatter, useTranslations } from "next-intl"
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode } from "react"
 
-import { hitTestCircleMarker, type CircleHit } from "../lib/circle-marker-interaction"
+import type { WorkspacePlanReset } from "../lib/workspace-plan-reset"
+import type { WorkspaceHistory } from "../lib/workspace-history"
+import type { WorkspaceViewerState } from "../lib/workspace-viewer-state"
+import { ViewerVisualStateControls } from "./viewer-visual-state-controls"
+import type { HistoryDirection } from "../lib/viewer-history"
+import { ViewerToolGesture } from "../lib/viewer-tool-gesture"
+import { useViewerNavigation } from "../hooks/use-viewer-navigation"
+import { useViewerCamera } from "../hooks/use-viewer-camera"
+import { getViewerCameraProjection, transformViewerPoint } from "../lib/viewer-camera"
+import type { ViewerGestureInput } from "../lib/viewer-gesture-manager"
+import { viewerPlatform, type ViewerContextTarget, type ViewerPlatform } from "../lib/viewer-context-controller"
+import type { ViewerMultitouchGates } from "../lib/viewer-multitouch-controller"
+import { viewerInputContains } from "../lib/viewer-camera-presentation"
+import type { ViewerCameraStore } from "../lib/viewer-camera-store"
+import { useMarkerToolController } from "../hooks/use-marker-tool-controller"
 import { mapClientPointToImage } from "../lib/image-coordinate-map"
+import { measurementMarkerStyle } from "../lib/measurement-marker-style"
 import { viewerContextPlacement } from "../lib/viewer-context-placement"
-import { hitTestLineMarker, type LineHit } from "../lib/line-marker-interaction"
-import { distanceMarkerFromKeyboard, distanceLineHasValidSize, pickDistanceLine } from "../lib/distance-line-interaction"
-import { angleFromDrag, angleFromKeyboard, angleInNormalized, beginAngleDrag, hitTestAngle, isAngleDrag, pickAngle, type AngleDrag, type AngleHit } from "../lib/angle-interaction"
+import { angleFromDrag, angleFromKeyboard, angleInNormalized, beginAngleDrag, type AngleHit } from "../lib/angle-interaction"
 import type { AngleGeometry } from "../lib/angle-geometry"
-import { beginCircleDrag, circleFromDrag, circleFromKeyboard, circleInNormalized, hitTestCircle, isCircleDrag, pickCircle,
-  type CircleDrag, type CircleHit as MeasurementCircleHit } from "../lib/circle-interaction"
+import { beginCircleDrag, circleFromDrag, circleFromKeyboard, circleInNormalized,
+  type CircleHit as MeasurementCircleHit } from "../lib/circle-interaction"
 import type { CircleGeometry } from "../lib/circle-geometry"
-import { landmarksInNormalized, type LandmarksGeometry } from "../lib/landmarks-geometry"
-import { beginLandmarksDrag, hitTestLandmarks, isLandmarksDrag, landmarksFromDrag, landmarksFromKeyboard,
-  type LandmarksDrag, type LandmarksHit } from "../lib/landmarks-interaction"
+import { landmarksInNormalized, landmarksInPixels, type LandmarksGeometry } from "../lib/landmarks-geometry"
+import { beginLandmarksDrag, landmarksFromDrag, landmarksFromKeyboard,
+  type LandmarksHit } from "../lib/landmarks-interaction"
 import { landmarksPlacementFromKeyboard } from "../lib/landmarks-placement"
 import type { LandmarksPointName } from "../lib/landmarks-editor"
 import type { CirclePlacementStep } from "../lib/circle-editor"
 import type { AnglePlacementStep } from "../lib/angle-placement"
-import type { CalibrationMarker, ImagePoint, ImageRendering } from "../types/case-workspace"
-import { beginMarkerDrag, markerFromDrag, markerFromKeyboard, type MarkerDrag } from "../lib/viewer-marker-interaction"
+import type { ImagePoint, ImageRendering } from "../types/case-workspace"
 import { viewerEditorInPixels, type ViewerEditor, type ViewerTool, type ViewerOverlayView } from "../lib/viewer-editor"
-import { ViewerEditorOverlay } from "./viewer-editor-overlay"
-import { ViewerAngleEditorOverlay } from "./viewer-angle-editor-overlay"
-import { ViewerAnglePlacementOverlay } from "./viewer-angle-placement-overlay"
-import { ViewerCircleEditorOverlay } from "./viewer-circle-editor-overlay"
-import { ViewerCirclePlacementOverlay } from "./viewer-circle-placement-overlay"
-import { ViewerLandmarksEditorOverlay } from "./viewer-landmarks-editor-overlay"
-import { ViewerLandmarksPlacementOverlay } from "./viewer-landmarks-placement-overlay"
-import { imagePointToNormalized } from "../lib/image-point-space"
+import { ViewerPaperMarkerOverlay } from "./viewer-paper-marker-overlay"
+import type { CircleOverlayData } from "../lib/circle-overlay-layout"
+import type { AngleOverlayData } from "../lib/angle-overlay-layout"
+import type { DistanceOverlayData } from "../lib/distance-overlay-layout"
+import { quadrantAtPoint, type DistanceMeasurementGeometry, type DistanceIntersection } from "../lib/distance-measurement-geometry"
+import type { PaperMarkerScene } from "../lib/paper-marker-scene"
+import type { LandmarksOverlayData } from "../lib/landmarks-overlay-layout"
+import { LANDMARK_POINT_NAMES } from "../lib/landmarks-editor"
+import { imagePointToNormalized, imagePointToPixels } from "../lib/image-point-space"
 import { tploPointerInPixels, tploInNormalized, type TploGeometry } from "../lib/tplo-geometry"
-import { beginTploDrag, hitTestTplo, pickTplo, tploFromDrag, tploFromKeyboard, type TploDrag, type TploHit } from "../lib/tplo-interaction"
-import { ViewerTploEditorOverlay } from "./viewer-tplo-editor-overlay"
-import { ViewerTploPlacementOverlay } from "./viewer-tplo-placement-overlay"
-import { ViewerTploFragmentPlacementOverlay } from "./viewer-tplo-fragment-placement-overlay"
-import { ViewerTploImageLayer, type TploTextureState } from "./viewer-tplo-image-layer"
-import { ViewerTploRotationOverlay } from "./viewer-tplo-rotation-overlay"
+import { beginTploDrag, tploFromDrag, tploFromKeyboard, type TploDrag, type TploHit } from "../lib/tplo-interaction"
+import type { TploOverlayData } from "../lib/tplo-overlay-layout"
+import { formatAngleDegrees } from "../lib/angle-format"
 import { beginTploRotation, tploRotationFromPointer, tploRotationFromKeyboard, tploRotationHandle, type TploRotationDrag } from "../lib/tplo-rotation"
 import type { ViewerTploSimulation } from "../lib/tplo-preview"
+import type { ViewerRasterState } from "../lib/viewer-raster-asset"
+import type { ViewerTploTextureState } from "../lib/tplo-raster-composition"
 import { tploPlacementFromKeyboard } from "../lib/tplo-placement"
 import type { TploPlacementStep } from "../lib/tplo-editor"
-import { VIEWER_TOOLBAR_CLASS_NAME, ViewerButton, ViewerEditorControls, type ViewerContextControls } from "./viewer-toolbar"
+import { ViewerButton, ViewerEditorControls, ViewerRotationDial, type ViewerContextControls } from "./viewer-toolbar"
+import { ViewerTopToolbar } from "./viewer-top-toolbar"
+import { createViewerJpeg, saveViewerJpeg } from "../lib/viewer-image-download"
 
-type ReadyRendering = Pick<Extract<ImageRendering, { status: "ready" }>, "url" | "widthPx" | "heightPx">
+import { gestureTarget } from "../lib/viewer-gesture-manager"
+import { viewerArrowDelta, viewerRotationStep, viewerKeyboardKey, viewerKeyboardDelta, viewerKeyboardCameraCommand } from "../lib/viewer-keyboard"
+
+type ReadyRendering = Pick<Extract<ImageRendering, { status: "ready" }>, "url" | "widthPx" | "heightPx"> & {
+  previewWidthPx?: number; previewHeightPx?: number
+}
+const noHistorySubscription = () => () => {}
+const noHistorySnapshot = () => null
 const MIN_DISTANCE_DRAG_PX = 4
-type ViewerDrag = (MarkerDrag | AngleDrag | CircleDrag | LandmarksDrag | TploDrag | TploRotationDrag | { kind: "place-angle"; step: AnglePlacementStep }
+type ViewerDrag = ({ kind: "marker-tool" } | { kind: "angle-tool"; session: ViewerToolGesture<AngleGeometry> }
+  | { kind: "circle-tool"; session: ViewerToolGesture<CircleGeometry> }
+  | { kind: "landmarks-tool"; session: ViewerToolGesture<LandmarksGeometry> } | TploDrag | TploRotationDrag | { kind: "place-angle"; step: AnglePlacementStep }
   | { kind: "place-circle"; step: CirclePlacementStep }
   | { kind: "place-tplo"; step: TploPlacementStep | "fragment"; count?: number; moved: boolean }
   | { kind: "place-landmarks"; point: LandmarksPointName; moved: boolean }
-  | { kind: "pan"; x: number; y: number; startX: number; startY: number; candidateId?: string; candidateFamily?: "distance" | "angle" | "circle" | "tplo" })
+  | { kind: "context" }
+  | { kind: "comparison"; comparison: DistanceIntersection })
   & { owner: string; startClient: ImagePoint }
 
 type CaseImageViewerProps = {
+  calibrationFitRequest?: { consume: () => boolean }
+  viewerState?: WorkspaceViewerState
+  planReset?: WorkspacePlanReset
+  history?: WorkspaceHistory
   brightness: number
   contrast: number
   inverted: boolean
@@ -65,30 +93,43 @@ type CaseImageViewerProps = {
   editor: ViewerEditor
   interactionKey?: string
   interactionContext?: object
-  /** Passive SVG in original pixels. Scale/mirroring let labels keep screen size and direction. */
-  renderOverlay?: (view: ViewerOverlayView) => ReactNode
+  cameraStore?: ViewerCameraStore
+  /** Saved distances, image labels and crossing markers share the active Paper scene. */
+  distanceOverlay?: DistanceOverlayData
+  circleOverlay?: CircleOverlayData
+  landmarksOverlay?: LandmarksOverlayData
+  angleOverlay?: AngleOverlayData
+  tploOverlay?: TploOverlayData
+  onMeasurementGeometryReady?: (geometry: DistanceMeasurementGeometry | null) => void
   simulation?: ViewerTploSimulation | null
   onTextureError?: () => void
   onTextureRetry?: () => void
   name: string
-  onImageError?: () => void
+  onImageError?: (options?: { preserveDisplay?: boolean }) => void
   onImageLoad?: () => void
+  onImageRetry?: () => void
   /** Remote plans use inclusive image edges, rather than legacy pixel centres. */
   coordinateSpace?: "legacy" | "image-edges"
   rendering: ReadyRendering
 }
 
-function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, interactionNotice, editorControls, contextControls, editor, interactionKey, interactionContext, renderOverlay, simulation, onTextureError, onTextureRetry, name, onImageError, onImageLoad, coordinateSpace = "legacy", rendering }: CaseImageViewerProps) {
+function CaseImageViewer({ calibrationFitRequest, viewerState, planReset, history, brightness, contrast, inverted, mirrored = false, interactionNotice, editorControls, contextControls, editor, interactionKey, interactionContext, cameraStore, distanceOverlay, angleOverlay, circleOverlay, landmarksOverlay, tploOverlay, onMeasurementGeometryReady, simulation, onTextureError, onTextureRetry, name, onImageError, onImageLoad, onImageRetry, coordinateSpace = "legacy", rendering }: CaseImageViewerProps) {
+  const format = useFormatter()
   const t = useTranslations("cases.workspace.viewer")
+  const tPreview = useTranslations("cases.workspace.preview")
   const tDistance = useTranslations("cases.workspace.distance")
   const tAngle = useTranslations("cases.workspace.angle")
   const tCircle = useTranslations("cases.workspace.circle")
   const tLandmarks = useTranslations("cases.workspace.landmarks")
   const tTplo = useTranslations("cases.workspace.tplo")
+  const resetState = useSyncExternalStore(planReset?.subscribe ?? noHistorySubscription,
+    planReset?.getSnapshot ?? noHistorySnapshot, noHistorySnapshot)
+  const visualState = useSyncExternalStore(viewerState?.subscribe ?? noHistorySubscription,
+    viewerState?.getSnapshot ?? noHistorySnapshot, noHistorySnapshot)
+
   const { marker, markerKind, angleGeometry, anglePlacement, circleGeometry, circlePlacement, landmarksGeometry, landmarksPlacement, tploGeometry, tploPlacement, readOnly, tool,
-    onMarkerChange, onAngleGeometryChange, onCircleGeometryChange, onLandmarksGeometryChange, onTploGeometryChange, onToolChange } = viewerEditorInPixels(editor, rendering)
+    onAngleGeometryChange, onCircleGeometryChange, onLandmarksGeometryChange, onTploGeometryChange, onToolChange } = viewerEditorInPixels(editor, rendering)
   const activeTool = readOnly ? "pan" : tool
-  const interactionsBlocked = Boolean(interactionNotice)
   const picking = editor.kind === "distance-select" || editor.kind === "distance" ? editor.picking : undefined
   const anglePicking = editor.kind === "angle-select" || editor.kind === "angle" ? editor.picking : undefined
   const circlePicking = editor.kind === "circle-select" || editor.kind === "circle" ? editor.picking : undefined
@@ -104,24 +145,52 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
   const edgeInset = coordinateSpace === "image-edges" ? 0 : 1
   const viewportRef = useRef<HTMLDivElement>(null)
   const sectionRef = useRef<HTMLElement>(null)
-  const imageRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<ViewerDrag | null>(null)
+  const paperSceneRef = useRef<PaperMarkerScene | null>(null)
+  const [paperReadyOwner, setPaperReadyOwner] = useState<string | null>(null)
+  const [paperUnavailableOwner, setPaperUnavailableOwner] = useState<string | null>(null)
+  const [sceneAttempt, setSceneAttempt] = useState(0)
+  const [rasterState, setRasterState] = useState<ViewerRasterState | null>(null)
+  const [rasterAttempt, setRasterAttempt] = useState(0)
+  const [downloadState, setDownloadState] = useState<{ owner: string; status: "saving" | "error" } | null>(null)
+  const downloadRequest = useRef<object | null>(null)
+  const downloadContext = useRef<string | null>(null)
   const activePointerRef = useRef<number | null>(null)
   const adjustmentKeys = useRef(new Set<string>())
+  const cameraKeys = useRef(new Set<string>())
+  const clinicalKeys = useRef(new Set<string>())
+  const keyboardDraft = useRef<({ owner: string } & (
+    { kind: "angle"; geometry: AngleGeometry } | { kind: "circle"; geometry: CircleGeometry }
+    | { kind: "landmarks"; geometry: LandmarksGeometry })) | null>(null)
   const [pointerActive, setPointerActive] = useState(false)
-  const onDistancePointerActivity = editor.kind === "distance" ? editor.onPointerActivity : undefined
-  useEffect(() => {
-    onDistancePointerActivity?.(pointerActive)
-    return () => onDistancePointerActivity?.(false)
-  }, [onDistancePointerActivity, pointerActive])
   const [keyboardAdjusting, setKeyboardAdjusting] = useState(false)
-  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 })
-  const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState({ x: 0, y: 0 })
-  const [draftMarker, setDraftMarker] = useState<CalibrationMarker | null>(null)
+  const interactionActive = pointerActive || keyboardAdjusting
+  const onDistancePointerActivity = editor.kind === "calibration" || editor.kind === "distance" || editor.kind === "angle" || editor.kind === "circle" || editor.kind === "landmarks" ? editor.onPointerActivity : undefined
+  useEffect(() => {
+    onDistancePointerActivity?.(interactionActive)
+    return () => onDistancePointerActivity?.(false)
+  }, [onDistancePointerActivity, interactionActive])
+  useEffect(() => {
+    history?.setInteractionActive(interactionActive)
+    return () => history?.setInteractionActive(false)
+  }, [history, interactionActive])
+  const cameraController = useViewerCamera({ context: interactionContext, imageKey: interactionKey ?? "local-image",
+    widthPx: rendering.widthPx, heightPx: rendering.heightPx, mirrored, viewportRef, cameraStore, history, viewerState })
+  const { camera, viewport: viewportSize } = cameraController
+  const cameraView = camera && getViewerCameraProjection(camera)
+  const zoom = cameraView?.relativeZoom ?? 1
+  const pan = cameraView?.pan ?? { x: 0, y: 0 }
+  const cameraScale = camera?.scale ?? 0
+  const cameraRotation = camera?.rotation ?? 0
   const [anglePreview, setAnglePreview] = useState<{ owner: string; geometry: AngleGeometry } | null>(null)
+  const anglePreviewFrame = useRef<number | null>(null)
+  const pendingAnglePreview = useRef<{ owner: string; geometry: AngleGeometry } | null>(null)
   const [circlePreview, setCirclePreview] = useState<{ owner: string; geometry: CircleGeometry } | null>(null)
+  const circlePreviewFrame = useRef<number | null>(null)
+  const pendingCirclePreview = useRef<{ owner: string; geometry: CircleGeometry } | null>(null)
   const [landmarksPreview, setLandmarksPreview] = useState<{ owner: string; geometry: LandmarksGeometry } | null>(null)
+  const landmarksPreviewFrame = useRef<number | null>(null)
+  const pendingLandmarksPreview = useRef<{ owner: string; geometry: LandmarksGeometry } | null>(null)
   const [tploPreview, setTploPreview] = useState<{ owner: string; geometry: TploGeometry } | null>(null)
   const tploPreviewRef = useRef<{ owner: string; geometry: TploGeometry } | null>(null)
   const tploKeyboardRef = useRef<string | null>(null)
@@ -133,31 +202,55 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
   const [hoveredAnglePart, setHoveredAnglePart] = useState<AngleHit>(null)
   const [hoveredCirclePart, setHoveredCirclePart] = useState<MeasurementCircleHit>(null)
   const [hoveredLandmarksPart, setHoveredLandmarksPart] = useState<LandmarksHit>(null)
-  const [hoveredMarkerPart, setHoveredMarkerPart] = useState<LineHit | CircleHit>(null)
   const [isFullscreen, setIsFullscreen] = useState(false)
+  const [chromeVisible, setChromeVisible] = useState(true)
+  const [readOnlyHandOwner, setReadOnlyHandOwner] = useState<string | null>(null)
   const [rotationPreview, setRotationPreview] = useState<{ owner: string; degrees: number } | null>(null)
   const rotationPreviewRef = useRef<{ owner: string; degrees: number } | null>(null)
   const rotationKeyboardRef = useRef<string | null>(null)
   const rotationCallback = useRef(rotation?.onPreview)
   rotationCallback.current = rotation?.onPreview
-  const [textureState, setTextureState] = useState<TploTextureState | null>(null)
+  const [textureState, setTextureState] = useState<ViewerTploTextureState | null>(null)
   const [textureAttempt, setTextureAttempt] = useState(0)
-  const onGeometryPreview = editor.kind === "distance" ? editor.onGeometryPreview : undefined
   const onAngleGeometryPreview = editor.kind === "angle" ? editor.onGeometryPreview : undefined
   const onCircleGeometryPreview = editor.kind === "circle" ? editor.onGeometryPreview : undefined
   const onLandmarksGeometryPreview = editor.kind === "landmarks" ? editor.onGeometryPreview : undefined
+  const imageKey = JSON.stringify([scope.current.generation, interactionKey])
+  const paperOwner = JSON.stringify([imageKey, rendering.widthPx, rendering.heightPx])
+  const sceneOwner = JSON.stringify([paperOwner, sceneAttempt])
+  const downloadOwner = JSON.stringify([sceneOwner, rendering.url])
+  downloadContext.current = downloadOwner
+  useEffect(() => () => { downloadContext.current = null }, [])
+  const markerSceneKey = JSON.stringify([paperOwner, editor.kind, editor.kind === "distance" || editor.kind === "angle" || editor.kind === "circle" ? [editor.id, editor.sessionKey]
+    : editor.kind === "landmarks" ? editor.sessionKey ?? editor.baseRevision : null, markerKind, readOnly, tool])
+  const paperReady = paperReadyOwner === sceneOwner && paperUnavailableOwner !== sceneOwner
+  const compatibleRaster = rasterState?.owner === paperOwner ? rasterState : null
+  const currentRaster = compatibleRaster?.url === rendering.url ? compatibleRaster : null
+  const sceneUsable = paperReady && Boolean(compatibleRaster?.retained)
+  const interactionsBlocked = Boolean(interactionNotice) || !sceneUsable || Boolean(resetState?.pending) || Boolean(viewerState && !visualState?.ready)
   const gestureOwner = JSON.stringify([scope.current.generation, interactionKey, editor.kind,
     editor.kind === "distance" || editor.kind === "angle" || editor.kind === "circle" || editor.kind === "tplo" ? editor.id : null,
-    editor.kind === "angle" || editor.kind === "circle" || editor.kind === "landmarks" || editor.kind === "tplo" ? [editor.baseRevision, editor.contextGeneration] : null,
-    markerKind, marker, angleGeometry, anglePlacement, circleGeometry, circlePlacement, landmarksGeometry, landmarksPlacement, rendering.url,
-    rendering.widthPx, rendering.heightPx, mirrored, readOnly, tool, interactionsBlocked, picking?.selectedId, picking?.enabled, anglePicking?.selectedId, anglePicking?.enabled,
-    circlePicking?.selectedId, circlePicking?.enabled,
+    editor.kind === "angle" ? [editor.sessionKey ? null : editor.baseRevision, editor.contextGeneration, editor.sessionKey]
+      : editor.kind === "circle" ? [editor.sessionKey ? null : editor.baseRevision, editor.contextGeneration, editor.sessionKey]
+      : editor.kind === "landmarks" ? [editor.sessionKey ? null : editor.baseRevision, editor.contextGeneration, editor.sessionKey]
+      : editor.kind === "tplo" ? [editor.baseRevision, editor.contextGeneration] : null,
+    markerKind, editor.kind === "distance" ? editor.sessionKey : null, editor.kind === "distance" ? null : marker,
+    angleGeometry, anglePlacement, circleGeometry, circlePlacement, landmarksGeometry, landmarksPlacement,
+    rendering.widthPx, rendering.heightPx, mirrored, readOnly, tool, interactionsBlocked, sceneOwner, picking?.selectedId,
+    editor.kind === "distance" ? null : picking?.enabled, anglePicking?.selectedId, editor.kind === "angle" && editor.sessionKey ? null : anglePicking?.enabled,
+    circlePicking?.selectedId, editor.kind === "circle" && editor.sessionKey ? null : circlePicking?.enabled,
     tploGeometry, tploPlacement, tploFragmentDrawing, originEditable, rotation ? [rotation.degrees, rotation.active, rotation.enabled] : null,
     editor.kind === "tplo" ? editor.keyboardTarget : null,
     tploPicking ? [tploPicking.selectedId, tploPicking.enabled, tploPicking.baseRevision, tploPicking.contextGeneration] : null,
-    editor.kind === "angle" || editor.kind === "circle" || editor.kind === "landmarks" || editor.kind === "tplo" ? [zoom, viewportSize.width, viewportSize.height, activeTool === "mark" ? pan : null] : null])
+    // Every editor must discard a drag whose input basis changed, including calibration and distance.
+    [cameraScale, cameraRotation, viewportSize.width, viewportSize.height, activeTool === "mark" ? pan : null]])
   const currentGestureOwner = useRef(gestureOwner)
   currentGestureOwner.current = gestureOwner
+  const markerTools = useMarkerToolController({ owner: gestureOwner, sceneKey: markerSceneKey,
+    editor: editor.kind === "calibration" || editor.kind === "distance" || editor.kind === "distance-select" ? editor : null,
+    dimensions: rendering, edgeInset, mirrored, blocked: interactionsBlocked, cameraInput: cameraController.input,
+    renderer: { ready: paperReady, sceneRef: paperSceneRef } })
+  const { preview: draftMarker, hoveredPart: hoveredMarkerPart, cancel: cancelMarkerTool } = markerTools
   const draftAngle = anglePreview?.owner === gestureOwner ? anglePreview.geometry : null
   const draftCircle = circlePreview?.owner === gestureOwner ? circlePreview.geometry : null
   const draftLandmarks = landmarksPreview?.owner === gestureOwner ? landmarksPreview.geometry : null
@@ -165,6 +258,153 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
   const draftRotation = rotationPreview?.owner === gestureOwner ? rotationPreview.degrees : null
   const placementPoint = placementCursor?.owner === gestureOwner ? placementCursor.point : null
   const measurementInteraction = editor.kind === "angle" || editor.kind === "circle" || editor.kind === "landmarks" || editor.kind === "tplo"
+    || editor.kind === "calibration" || editor.kind === "distance" || editor.kind === "distance-select"
+  const creationArmed = Boolean(anglePlacement || circlePlacement || landmarksPlacement || tploPlacement || tploFragmentDrawing
+    || editor.kind === "calibration" && (!marker || marker.kind !== markerKind)
+    || editor.kind === "distance" && (!marker || editor.intent === "create"))
+
+  const navigation = useViewerNavigation({ surfaceRef: viewportRef, controlsRef: sectionRef, owner: cameraController.presentation,
+    enabled: Boolean(cameraView) && !interactionsBlocked, getCamera: cameraController.presentation.getSnapshot,
+    onInput: input => { if (input.maxPointers > 1) setPointerActive(!input.isFinal && input.phase !== "cancel") },
+    history: history ? { run: runHistory } : undefined,
+    keyboard: { release: handleKeyboardRelease },
+    interrupt: interruptGesture, zoom: {
+      zoom: referenceZoom => cameraController.dispatch({ type: "zoom", referenceZoom }),
+      animate: callback => cameraController.presentation.animate(callback),
+      settle: cameraController.settle, consolidate: cameraController.consolidate,
+      canDoubleTap: canZoomDoubleTap,
+    }, multitouch: {
+      key: JSON.stringify([sceneOwner, editor.kind, markerSceneKey, interactionsBlocked, viewportSize.width, viewportSize.height, mirrored,
+        editor.kind === "angle" || editor.kind === "circle" || editor.kind === "landmarks" || editor.kind === "tplo" ? editor.contextGeneration : null,
+        picking?.selectedId, anglePicking?.selectedId, circlePicking?.selectedId, tploPicking?.selectedId]),
+      resolve: point => resolveMultitouchTarget(point, viewerPlatform(window.navigator)),
+      transform: command => cameraController.dispatch(command, false), settle: cameraController.settle,
+    }, context: { key: JSON.stringify([gestureOwner, picking?.lines, anglePicking?.angles, circlePicking?.circles, tploPicking?.objects]), resolve: resolveContextTarget,
+      pan: delta => cameraController.dispatch({ type: "pan", delta }, false), settle: cameraController.settle,
+      toggleChrome: () => setChromeVisible(value => !value),
+    } })
+
+  useEffect(() => { setChromeVisible(true) }, [imageKey, activeTool, interactionsBlocked])
+
+  function resolveMultitouchTarget(local: ImagePoint, platform: ViewerPlatform): ViewerMultitouchGates {
+    const blocked = { pan: false, pinch: false, rotate: false }, allowed = { pan: true, pinch: true, rotate: true }
+    const current = cameraController.presentation.getSnapshot(), projection = current && getViewerCameraProjection(current)
+    const point = projection && transformViewerPoint(projection.inverse, local)
+    const scene = paperSceneRef.current
+    if (interactionsBlocked || !point || !scene) return blocked
+    const hand = !readOnly && activeTool === "pan" || readOnlyHandOwner === gestureOwner
+    if (hand) return allowed
+    if (scene.isPrecisionTarget(point)) return blocked
+    const hits = scene.navigationHits(point)
+    const rotationHandle = rotation?.active && rotation.enabled && !readOnly && tploGeometry && tploRotationHandle(tploGeometry, rotation.degrees, cameraScale)
+    const rotationHit = rotationHandle && Math.hypot(point.x - rotationHandle.x, point.y - rotationHandle.y) * cameraScale <= 12
+    const control = !readOnly && (scene.hasPlacementControl(point) || hits?.marker && hits.marker !== "body" || hits?.angle && hits.angle !== "body"
+      || scene.circlePrecisionTarget(point) || hits?.landmarks && LANDMARK_POINT_NAMES.some(name => name === hits.landmarks)
+      || originEditable && hits?.tplo && hits.tplo !== "body" && hits.tplo !== "fragment" || rotationHit)
+    if (control) return platform === "android" ? { pan: false, pinch: true, rotate: true } : blocked
+    const id = tploPicking?.selectedId ?? circlePicking?.selectedId ?? anglePicking?.selectedId ?? picking?.selectedId
+    const selected = Boolean(id || editor.kind === "calibration" && marker || ["distance", "angle", "circle", "landmarks", "tplo"].includes(editor.kind))
+    const visual = scene.navigationTarget(point, platform === "android" ? 15 : 5)
+    const selectedHit = Boolean(hits && Object.values(hits).some(Boolean) || id && visual?.id.toLowerCase() === id.toLowerCase())
+    return { pan: !selectedHit && (platform !== "android" || !selected), pinch: !selectedHit, rotate: true }
+  }
+
+  function resolveContextTarget(local: ImagePoint, platform: ViewerPlatform): ViewerContextTarget {
+    const selectedId = tploPicking?.selectedId ?? circlePicking?.selectedId ?? anglePicking?.selectedId ?? picking?.selectedId
+    const selected = Boolean(selectedId || editor.kind === "calibration" && marker || ["distance", "angle", "circle", "landmarks", "tplo"].includes(editor.kind))
+    const deselect = tploPicking?.onDeselect ?? circlePicking?.onDeselect ?? anglePicking?.onDeselect ?? picking?.onDeselect
+      ?? (editor.kind === "landmarks" ? editor.onDeselect : undefined)
+    const origin = viewportRef.current?.getBoundingClientRect(), current = cameraController.presentation.getSnapshot()
+    const input = origin && current && cameraController.input({ clientX: origin.left + local.x, clientY: origin.top + local.y })
+    const base: ViewerContextTarget = { route: "camera", canPan: platform !== "android" || !selected, selected, deselect, chrome: true }
+    if (!input || !current || interactionsBlocked) return { ...base, route: "blocked", canPan: false, chrome: false }
+    const hand = !readOnly && activeTool === "pan" || readOnlyHandOwner === gestureOwner
+    if (hand) base.canPan = true
+    if (creationArmed && !readOnly && !hand) return { ...base, route: "tool", canPan: false, chrome: false }
+    const { point, rect } = input
+    const source = { x: point.x / current.scale, y: point.y / current.scale }
+    const rotationHandle = rotation?.active && rotation.enabled && !readOnly && tploGeometry ? tploRotationHandle(tploGeometry, rotation.degrees, current.scale) : null
+    if (rotationHandle && Math.hypot(source.x - rotationHandle.x, source.y - rotationHandle.y) * current.scale <= 12) {
+      return hand ? { ...base, selected: false, chrome: false } : { ...base, route: readOnly ? "blocked" : "tool", canPan: false, chrome: false }
+    }
+    if (!viewerInputContains(point, rect)) return base
+    const scene = paperReady ? paperSceneRef.current : null
+    const hits = scene?.navigationHits(source)
+    const markerHit = hits?.marker, angleHit = hits?.angle, circleHit = hits?.circle, landmarksHit = hits?.landmarks, tploHit = hits?.tplo
+    const activeHit = markerHit || angleHit || circleHit || landmarksHit || tploHit
+    if (activeHit) return hand ? { ...base, selected: false, chrome: false }
+      : { ...base, route: readOnly || !originEditable && editor.kind === "tplo" ? "blocked" : "tool", canPan: false, chrome: false }
+    const comparison = distanceOverlay?.onQuadrantChange && distanceOverlay.intersections.some(item =>
+      (item.firstId === distanceOverlay.selectedId || item.secondId === distanceOverlay.selectedId)
+      && Math.hypot(source.x - item.center.x, source.y - item.center.y) * current.scale <= 20)
+    if (comparison && !hand) return { ...base, route: "tool", canPan: false, chrome: false }
+    const tolerance = platform === "android" ? 15 : 5
+    const visual = scene?.navigationTarget(source, tolerance)
+    const distanceCandidate = picking && scene?.pickContext(source, picking.lines.map(line => ({ ...line, kind: "line" as const,
+      start: imagePointToPixels(line.start, rendering), end: imagePointToPixels(line.end, rendering) })), tolerance, picking.selectedId)
+    const angleCandidate = anglePicking && scene?.pickContext(source, anglePicking.angles.map(angle => ({ ...angle, kind: "angle" as const,
+      start: imagePointToPixels(angle.start, rendering), vertex: imagePointToPixels(angle.vertex, rendering), end: imagePointToPixels(angle.end, rendering) })), tolerance, anglePicking.selectedId)
+    const circleCandidate = circlePicking && scene?.pickContext(source, circlePicking.circles.map(circle => ({ ...circle, kind: "circle" as const,
+      center: imagePointToPixels(circle.center, rendering), edge: imagePointToPixels(circle.edge, rendering) })), tolerance, circlePicking.selectedId)
+    const tploCandidate = tploPicking && scene?.pickTplo(source, tploPicking.objects, tploPicking.selectedId)
+    const candidates = [
+      { family: "distance", candidate: distanceCandidate, picking, objects: picking?.lines },
+      { family: "angle", candidate: angleCandidate, picking: anglePicking, objects: anglePicking?.angles },
+      { family: "circle", candidate: circleCandidate, picking: circlePicking, objects: circlePicking?.circles },
+      { family: "tplo", candidate: tploCandidate, picking: tploPicking, objects: tploPicking?.objects },
+    ]
+    const hit = candidates.find(item => visual?.family === item.family && item.picking
+      && item.objects?.some(object => object.id.toLowerCase() === visual.id.toLowerCase() && (!("visible" in object) || object.visible !== false)))
+      ?? candidates.find(item => item.candidate)
+    const visualObject = hit?.family === visual?.family ? hit?.objects?.find(object => object.id.toLowerCase() === visual!.id.toLowerCase()) : null
+    const id = visualObject?.id ?? hit?.candidate?.id
+    const object = hit?.objects?.find(object => object.id === id) as { locked?: boolean; visible?: boolean } | undefined
+    if (hit?.picking && id) return { ...base, canPan: base.canPan && id.toLowerCase() !== selectedId?.toLowerCase(), selected: false, chrome: false,
+      select: hit.picking.enabled && !object?.locked && object?.visible !== false ? () => hit.picking!.onSelect(id) : undefined }
+    if (scene?.hasNavigationTarget(source)) return { ...base, route: hand ? "camera" : "blocked", canPan: hand, chrome: false }
+    return base
+  }
+
+  function canZoomDoubleTap(input: ViewerGestureInput) {
+    if (interactionsBlocked || input.maxPointers !== 1) return false
+    if (activeTool === "mark" && creationArmed) return false
+    const current = cameraController.presentation.getSnapshot()
+    const origin = viewportRef.current?.getBoundingClientRect()
+    if (!current || !origin) return false
+    const converted = cameraController.input({ clientX: origin.left + input.center.x, clientY: origin.top + input.center.y })
+    if (!converted) return false
+    const source = { x: converted.point.x / current.scale, y: converted.point.y / current.scale }
+    return paperSceneRef.current?.blocksZoom(source) === false
+  }
+
+  function interruptGesture() {
+    cameraKeys.current.clear(); clinicalKeys.current.clear(); keyboardDraft.current = null
+    if (currentGestureOwner.current !== gestureOwner) return
+    cameraController.settle()
+    const pointerId = activePointerRef.current
+    dragRef.current = null
+    activePointerRef.current = null
+    setPointerActive(false)
+    cancelMarkerTool(gestureOwner)
+    previewAngle(null)
+    previewCircle(null)
+    previewLandmarks(null)
+    setPlacementCursor(null)
+    setHoveredAnglePart(null)
+    setHoveredCirclePart(null)
+    setHoveredLandmarksPart(null)
+    onAngleGeometryPreview?.(null)
+    onCircleGeometryPreview?.(null)
+    onLandmarksGeometryPreview?.(null)
+    tploKeyboardRef.current = null
+    rotationKeyboardRef.current = null
+    previewTplo(null)
+    previewRotation(null)
+    adjustmentKeys.current.clear()
+    setKeyboardAdjusting(false)
+    setHoveredTploPart(null)
+    if (pointerId !== null) navigation.releaseCapture(pointerId)
+  }
 
   function previewTplo(next: TploGeometry | null) {
     if (!next) tploKeysRef.current = { owner: gestureOwner, keys: new Set() }
@@ -199,80 +439,113 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
     }
   }, [gestureOwner])
 
-  function previewMarker(next: CalibrationMarker | null) {
-    setDraftMarker(next)
-    onGeometryPreview?.(next?.kind === "line" ? {
-      start: imagePointToNormalized(next.start, rendering), end: imagePointToNormalized(next.end, rendering),
-    } : null)
-  }
-
   function previewAngle(next: AngleGeometry | null) {
+    if (!next) {
+      if (anglePreviewFrame.current !== null) window.cancelAnimationFrame(anglePreviewFrame.current)
+      anglePreviewFrame.current = null
+      pendingAnglePreview.current = null
+    }
     setAnglePreview(current => next ? { owner: gestureOwner, geometry: next } : current?.owner === gestureOwner ? null : current)
     onAngleGeometryPreview?.(next ? angleInNormalized(next, rendering, editor.kind === "angle" ? editor.geometry ?? undefined : undefined) : null)
   }
 
+  function queueAnglePreview(geometry: AngleGeometry) {
+    pendingAnglePreview.current = { owner: gestureOwner, geometry }
+    if (anglePreviewFrame.current !== null) return
+    anglePreviewFrame.current = window.requestAnimationFrame(() => {
+      anglePreviewFrame.current = null
+      const pending = pendingAnglePreview.current
+      pendingAnglePreview.current = null
+      if (pending?.owner === currentGestureOwner.current) previewAngle(pending.geometry)
+    })
+  }
+
   function previewCircle(next: CircleGeometry | null) {
+    if (!next) {
+      if (circlePreviewFrame.current !== null) window.cancelAnimationFrame(circlePreviewFrame.current)
+      circlePreviewFrame.current = null
+      pendingCirclePreview.current = null
+    }
     setCirclePreview(current => next ? { owner: gestureOwner, geometry: next } : current?.owner === gestureOwner ? null : current)
     onCircleGeometryPreview?.(next ? circleInNormalized(next, rendering, editor.kind === "circle" ? editor.geometry ?? undefined : undefined) : null)
   }
 
+  function queueCirclePreview(geometry: CircleGeometry) {
+    pendingCirclePreview.current = { owner: gestureOwner, geometry }
+    if (circlePreviewFrame.current !== null) return
+    circlePreviewFrame.current = window.requestAnimationFrame(() => {
+      circlePreviewFrame.current = null
+      const pending = pendingCirclePreview.current
+      pendingCirclePreview.current = null
+      if (pending?.owner === currentGestureOwner.current) previewCircle(pending.geometry)
+    })
+  }
+
   function previewLandmarks(next: LandmarksGeometry | null) {
+    if (!next) {
+      if (landmarksPreviewFrame.current !== null) window.cancelAnimationFrame(landmarksPreviewFrame.current)
+      landmarksPreviewFrame.current = null
+      pendingLandmarksPreview.current = null
+    }
     setLandmarksPreview(current => next ? { owner: gestureOwner, geometry: next } : current?.owner === gestureOwner ? null : current)
     onLandmarksGeometryPreview?.(next ? landmarksInNormalized(next, rendering, editor.kind === "landmarks" ? editor.geometry ?? undefined : undefined) : null)
   }
 
+  function queueLandmarksPreview(geometry: LandmarksGeometry) {
+    pendingLandmarksPreview.current = { owner: gestureOwner, geometry }
+    if (landmarksPreviewFrame.current !== null) return
+    landmarksPreviewFrame.current = window.requestAnimationFrame(() => {
+      landmarksPreviewFrame.current = null
+      const pending = pendingLandmarksPreview.current
+      pendingLandmarksPreview.current = null
+      if (pending?.owner === currentGestureOwner.current) previewLandmarks(pending.geometry)
+    })
+  }
+
   useEffect(() => {
+    cameraKeys.current.clear(); clinicalKeys.current.clear(); keyboardDraft.current = null
     const pointerId = activePointerRef.current
     const viewport = viewportRef.current
     dragRef.current = null
     activePointerRef.current = null
     setPointerActive(false)
     if (pointerId !== null && viewport?.hasPointerCapture(pointerId)) viewport.releasePointerCapture(pointerId)
-    setDraftMarker(null)
-    setAnglePreview(null)
-    setCirclePreview(null)
-    setLandmarksPreview(null)
+    cancelMarkerTool(gestureOwner)
+    previewAngle(null)
+    previewCircle(null)
+    previewLandmarks(null)
     setPlacementCursor(null)
-    onGeometryPreview?.(null)
     onAngleGeometryPreview?.(null)
     onCircleGeometryPreview?.(null)
     onLandmarksGeometryPreview?.(null)
-    setHoveredMarkerPart(null)
     setHoveredAnglePart(null)
     setHoveredCirclePart(null)
     setHoveredLandmarksPart(null)
-    const cancelMeasurementOnBlur = () => {
-      const pointerId = activePointerRef.current
-      dragRef.current = null
-      activePointerRef.current = null
-      setPointerActive(false)
-      setAnglePreview(null)
-      setCirclePreview(null)
-      setLandmarksPreview(null)
-      setPlacementCursor(null)
-      setHoveredAnglePart(null)
-      setHoveredCirclePart(null)
-      setHoveredLandmarksPart(null)
-      onAngleGeometryPreview?.(null)
-      onCircleGeometryPreview?.(null)
-      onLandmarksGeometryPreview?.(null)
-      if (pointerId !== null && viewport?.hasPointerCapture(pointerId)) viewport.releasePointerCapture(pointerId)
-    }
-    if (measurementInteraction) window.addEventListener("blur", cancelMeasurementOnBlur)
     return () => {
+      if (anglePreviewFrame.current !== null) window.cancelAnimationFrame(anglePreviewFrame.current)
+      anglePreviewFrame.current = null
+      pendingAnglePreview.current = null
+      if (circlePreviewFrame.current !== null) window.cancelAnimationFrame(circlePreviewFrame.current)
+      circlePreviewFrame.current = null
+      pendingCirclePreview.current = null
+      if (landmarksPreviewFrame.current !== null) window.cancelAnimationFrame(landmarksPreviewFrame.current)
+      landmarksPreviewFrame.current = null
+      pendingLandmarksPreview.current = null
       const pointerId = activePointerRef.current
       dragRef.current = null
       activePointerRef.current = null
       if (pointerId !== null && viewport?.hasPointerCapture(pointerId)) viewport.releasePointerCapture(pointerId)
-      onGeometryPreview?.(null)
       onAngleGeometryPreview?.(null)
       onCircleGeometryPreview?.(null)
       onLandmarksGeometryPreview?.(null)
-      if (measurementInteraction) window.removeEventListener("blur", cancelMeasurementOnBlur)
     }
-  }, [gestureOwner, onGeometryPreview, onAngleGeometryPreview, onCircleGeometryPreview, onLandmarksGeometryPreview, measurementInteraction])
+  }, [gestureOwner, cancelMarkerTool, onAngleGeometryPreview, onCircleGeometryPreview, onLandmarksGeometryPreview, measurementInteraction])
 
   function clearKeyboardAdjustment() {
+    if (cameraKeys.current.size) { cameraKeys.current.clear(); cameraController.settle() }
+    clinicalKeys.current.clear()
+    if (keyboardDraft.current) { keyboardDraft.current = null; previewAngle(null); previewCircle(null); previewLandmarks(null) }
+    cancelMarkerTool(gestureOwner)
     if (editor.kind === "tplo") setPlacementCursor(null)
     if (editor.kind === "tplo" || editor.kind === "tplo-select") tploKeysRef.current = { owner: gestureOwner, keys: new Set() }
     if (tploKeyboardRef.current !== null) { tploKeyboardRef.current = null; previewTplo(null) }
@@ -292,12 +565,14 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
   }
 
   function trackAdjustmentKey(event: KeyboardEvent<HTMLElement>) {
-    if (event.key === "Escape") { clearKeyboardAdjustment(); return }
-    if (interactionsBlocked || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
     const target = event.target as HTMLElement
+    if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey
+      || target !== viewportRef.current && !target.closest("[data-viewer-adjustment]")) return
+    if (event.key === "Escape") { clearKeyboardAdjustment(); return }
+    if (interactionsBlocked || !viewerArrowDelta(event.key)) return
     if (target === viewportRef.current && (tploPlacement || tploFragmentDrawing)) return
     if (target === viewportRef.current) {
-      if (readOnly || activeTool !== "mark" || (editor.kind !== "distance" && editor.kind !== "angle" && editor.kind !== "circle" && editor.kind !== "landmarks" && editor.kind !== "tplo")) return
+      if (readOnly || activeTool !== "mark" || (editor.kind !== "calibration" && editor.kind !== "distance" && editor.kind !== "angle" && editor.kind !== "circle" && editor.kind !== "landmarks" && editor.kind !== "tplo")) return
       if (editor.kind === "tplo" && event.repeat
         && (tploKeysRef.current.owner !== gestureOwner || !tploKeysRef.current.keys.has(event.key))) return
     } else if ((editor.kind !== "distance" && editor.kind !== "angle" && editor.kind !== "angle-select" && editor.kind !== "circle" && editor.kind !== "circle-select" && editor.kind !== "landmarks" && editor.kind !== "tplo" && editor.kind !== "tplo-select")
@@ -311,29 +586,19 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
   const angleKeyboard = editor.kind === "angle" || editor.kind === "angle-select"
   const circleKeyboard = editor.kind === "circle" || editor.kind === "circle-select"
   const landmarksKeyboard = editor.kind === "landmarks"
-  const keyboardOwner = editor.kind === "tplo" || editor.kind === "tplo-select" ? gestureOwner : JSON.stringify([scope.current.generation, interactionKey, rendering.url, angleKeyboard ? "angle" : circleKeyboard ? "circle" : editor.kind,
+  const keyboardOwner = editor.kind === "tplo" || editor.kind === "tplo-select" ? gestureOwner : JSON.stringify([scope.current.generation, interactionKey, angleKeyboard ? "angle" : circleKeyboard ? "circle" : editor.kind,
     editor.kind === "distance" || editor.kind === "angle" || editor.kind === "circle" ? editor.id.toLowerCase()
       : editor.kind === "angle-select" || editor.kind === "circle-select" ? editor.picking.selectedId?.toLowerCase() : null,
     mirrored, angleKeyboard || circleKeyboard ? null : landmarksKeyboard ? [readOnly] : [readOnly, tool], interactionsBlocked,
     // A nudge advances the draft generation. It must not reveal X/check while
     // the same arrow is held, including a toolbar nudge that activates Mark.
-    landmarksKeyboard ? [editor.baseRevision, rendering.widthPx, rendering.heightPx] : null])
+    landmarksKeyboard ? [editor.sessionKey ?? editor.baseRevision, rendering.widthPx, rendering.heightPx] : null])
   useEffect(() => {
     const reset = () => { adjustmentKeys.current.clear(); setKeyboardAdjusting(false) }
     reset()
     window.addEventListener("blur", reset)
     return () => window.removeEventListener("blur", reset)
   }, [keyboardOwner])
-
-  useEffect(() => {
-    const viewport = viewportRef.current
-    if (!viewport) return
-    const observer = new ResizeObserver(([entry]) => {
-      setViewportSize({ width: entry.contentRect.width, height: entry.contentRect.height })
-    })
-    observer.observe(viewport)
-    return () => observer.disconnect()
-  }, [])
 
   useEffect(() => {
     const section = sectionRef.current
@@ -343,122 +608,119 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
     return () => document.removeEventListener("fullscreenchange", handleChange)
   }, [])
 
-  const fitScale = viewportSize.width && viewportSize.height
-    ? Math.min((viewportSize.width - 48) / rendering.widthPx, (viewportSize.height - 48) / rendering.heightPx)
-    : 0
-  const displayWidth = Math.max(0, rendering.widthPx * fitScale)
-  const displayHeight = Math.max(0, rendering.heightPx * fitScale)
+  const displayWidth = cameraView ? rendering.widthPx : 0
+  const overlayView: ViewerOverlayView = { widthPx: rendering.widthPx, heightPx: rendering.heightPx, scale: cameraScale, mirrored, rotation: cameraRotation,
+    activeGesture: Boolean(draftMarker || draftAngle || draftCircle || draftLandmarks || draftTplo || draftRotation !== null
+      || ((landmarksPlacement || tploPlacement || tploFragmentDrawing) && placementPoint)
+      || (pointerActive && (anglePlacement || circlePlacement || landmarksPlacement || editor.kind === "tplo"))) }
   // Context actions use screen pixels outside the gesture surface. Only their
   // anchor follows the image transform; buttons never scale or mirror.
   const contextAnchor = contextControls?.anchor
-  const sourceAnchorX = contextAnchor?.x ?? 0.5
-  const anchorX = viewportSize.width / 2 + pan.x + ((mirrored ? 1 - sourceAnchorX : sourceAnchorX) - 0.5) * displayWidth * zoom
-  const anchorY = viewportSize.height / 2 + pan.y + ((contextAnchor?.y ?? 0.5) - 0.5) * displayHeight * zoom
+  const projectAnchor = (point: ImagePoint) => cameraView ? transformViewerPoint(cameraView.matrix,
+    { x: point.x * rendering.widthPx, y: point.y * rendering.heightPx }) ?? { x: 0, y: 0 } : { x: 0, y: 0 }
+  const anchor = projectAnchor(contextAnchor ?? { x: 0.5, y: 0.5 })
   const contextMinLeft = Math.min(editorControls ? 64 : 12, Math.max(12, viewportSize.width - 92))
-  const { left: contextLeft, top: contextTop } = viewerContextPlacement({ x: anchorX, y: anchorY }, viewportSize, contextMinLeft,
-    contextControls?.avoidPoints?.map(point => ({
-      x: viewportSize.width / 2 + pan.x + ((mirrored ? 1 - point.x : point.x) - 0.5) * displayWidth * zoom,
-      y: viewportSize.height / 2 + pan.y + (point.y - 0.5) * displayHeight * zoom,
-    })))
-  const imageKey = JSON.stringify([scope.current.generation, interactionKey])
-  const textureOwner = JSON.stringify([imageKey, rendering.url, simulation?.id ?? null, textureAttempt])
+  const { left: contextLeft, top: contextTop } = viewerContextPlacement(anchor, viewportSize, contextMinLeft,
+    contextControls?.avoidPoints?.map(projectAnchor))
+  const textureOwner = JSON.stringify([paperOwner, rendering.url, simulation?.id ?? null, rasterAttempt + textureAttempt])
   const textureStatus = textureState?.owner === textureOwner ? textureState.status : "loading"
 
   function pointFromPointer(event: PointerEvent<HTMLDivElement>): ImagePoint | null {
-    const rect = imageRef.current?.getBoundingClientRect()
+    const input = cameraController.input(event)
+    const rect = input?.rect
+    const pointer = input?.point ?? { x: NaN, y: NaN }
     if (!rect) return null
-    // The bounding rectangle has positive dimensions even after scaleX(-1).
-    // Reflect the pointer back to source space for both mapping and hit tests.
-    const pointer = sourcePointer(event, rect)
+    // The camera inverse supplies an unrotated CSS-space input for existing adapters.
     if (editor.kind === "tplo" && (dragRef.current?.kind === "tplo-drag" || dragRef.current?.kind === "tplo-rotate")) return tploPointerInPixels(pointer, rect, rendering)
     return mapClientPointToImage(pointer.x, pointer.y, rect, rendering.widthPx, rendering.heightPx, editor.kind === "circle" || editor.kind === "landmarks" || editor.kind === "tplo" ? 0 : edgeInset)
   }
 
-  function sourcePointer(event: PointerEvent<HTMLDivElement>, rect: { left: number; width: number }): ImagePoint {
-    return { x: mirrored ? 2 * rect.left + rect.width - event.clientX : event.clientX, y: event.clientY }
-  }
 
-  function markerPartFromPointer(event: PointerEvent<HTMLDivElement>, candidate = marker): LineHit | CircleHit {
-    if (activeTool !== "mark" || candidate?.kind !== markerKind) return null
-    const rect = imageRef.current?.getBoundingClientRect()
-    if (!rect) return null
-    const pointer = sourcePointer(event, rect)
-    return candidate.kind === "line"
-      ? hitTestLineMarker(pointer, candidate, rect, rendering.widthPx, rendering.heightPx)
-      : hitTestCircleMarker(pointer, candidate, rect, rendering.widthPx, rendering.heightPx, { diameterHandles: true })
-  }
-  function distanceFromPointer(event: PointerEvent<HTMLDivElement>) {
-    const rect = imageRef.current?.getBoundingClientRect()
-    return picking?.enabled && rect ? pickDistanceLine(sourcePointer(event, rect), picking.lines, picking.selectedId, rect, rendering) : null
-  }
   function anglePartFromPointer(event: PointerEvent<HTMLDivElement>, candidate = angleGeometry): AngleHit {
-    const rect = imageRef.current?.getBoundingClientRect()
-    return activeTool === "mark" && candidate && rect ? hitTestAngle(sourcePointer(event, rect), candidate, rect, rendering) : null
+    const point = placementPointFromPointer(event)
+    return paperReady && activeTool === "mark" && candidate && point ? paperSceneRef.current?.hitTestAngle(point) ?? null : null
   }
   function angleFromPointer(event: PointerEvent<HTMLDivElement>) {
-    const rect = imageRef.current?.getBoundingClientRect()
-    return anglePicking?.enabled && rect ? pickAngle(sourcePointer(event, rect), anglePicking.angles, anglePicking.selectedId, rect, rendering) : null
+    const point = placementPointFromPointer(event)
+    return paperReady && anglePicking?.enabled && point ? paperSceneRef.current?.pickAngle(point, anglePicking.angles, anglePicking.selectedId) ?? null : null
   }
   function circlePartFromPointer(event: PointerEvent<HTMLDivElement>, candidate = circleGeometry): MeasurementCircleHit {
-    const rect = imageRef.current?.getBoundingClientRect()
-    return activeTool === "mark" && candidate && rect ? hitTestCircle(sourcePointer(event, rect), candidate, rect, rendering) : null
+    const point = placementPointFromPointer(event)
+    return paperReady && activeTool === "mark" && candidate && point ? paperSceneRef.current?.hitTestCircle(point) ?? null : null
   }
   function circleFromPointer(event: PointerEvent<HTMLDivElement>) {
-    const rect = imageRef.current?.getBoundingClientRect()
-    return circlePicking?.enabled && rect ? pickCircle(sourcePointer(event, rect), circlePicking.circles, circlePicking.selectedId, rect, rendering) : null
+    const point = placementPointFromPointer(event)
+    return paperReady && circlePicking?.enabled && point ? paperSceneRef.current?.pickCircle(point, circlePicking.circles, circlePicking.selectedId) ?? null : null
   }
   function tploPartFromPointer(event: PointerEvent<HTMLDivElement>, candidate = tploGeometry): TploHit {
-    const rect = imageRef.current?.getBoundingClientRect()
-    return activeTool === "mark" && originEditable && candidate && rect ? hitTestTplo(sourcePointer(event, rect), candidate, rect, rendering,
-      editor.kind === "tplo" ? editor.keyboardTarget : undefined) : null
-  }
-  function tploFromPointer(event: PointerEvent<HTMLDivElement>) {
-    const rect = imageRef.current?.getBoundingClientRect()
-    return tploPicking?.enabled && rect ? pickTplo(sourcePointer(event, rect), tploPicking.objects, tploPicking.selectedId, rect, rendering,
-      editor.kind === "tplo" && activeTool === "mark" ? editor.keyboardTarget : undefined) : null
+    const point = pointFromPointer(event)
+    return paperReady && activeTool === "mark" && originEditable && candidate && point
+      ? paperSceneRef.current?.hitTestTplo(point, editor.kind === "tplo" ? editor.keyboardTarget : undefined, candidate) ?? null : null
   }
   function landmarksPartFromPointer(event: PointerEvent<HTMLDivElement>, candidate = landmarksGeometry): LandmarksHit {
-    const rect = imageRef.current?.getBoundingClientRect()
-    const preferred = editor.kind === "landmarks" && editor.keyboardTarget !== "body" ? editor.keyboardTarget : undefined
-    return activeTool === "mark" && candidate && rect ? hitTestLandmarks(sourcePointer(event, rect), candidate, rect, rendering, preferred) : null
+    const point = placementPointFromPointer(event), target = editor.kind === "landmarks" ? editor.keyboardTarget : undefined
+    const preferred = LANDMARK_POINT_NAMES.find(name => name === target)
+    return paperReady && activeTool === "mark" && candidate && point ? paperSceneRef.current?.hitTestLandmarks(point, preferred) ?? null : null
   }
   function placementPointFromPointer(event: PointerEvent<HTMLDivElement>) {
-    const rect = imageRef.current?.getBoundingClientRect()
-    return rect && event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom
+    const input = cameraController.input(event)
+    const rect = input?.rect
+    const pointer = input?.point ?? { x: NaN, y: NaN }
+    return rect && viewerInputContains(pointer, rect)
       ? pointFromPointer(event) : null
   }
 
   function rotationPointFromPointer(event: PointerEvent<HTMLDivElement>) {
-    const rect = imageRef.current?.getBoundingClientRect()
+    const input = cameraController.input(event)
+    const rect = input?.rect
+    const pointer = input?.point ?? { x: NaN, y: NaN }
     if (!rotation?.active || !rotation.enabled || readOnly || activeTool !== "mark" || !tploGeometry || !rect) return null
-    const handle = tploRotationHandle(tploGeometry, rotation.degrees, fitScale * zoom)
-    const point = tploPointerInPixels(sourcePointer(event, rect), rect, rendering)
+    const handle = tploRotationHandle(tploGeometry, rotation.degrees, cameraScale)
+    const point = tploPointerInPixels(pointer, rect, rendering)
     return handle && point && Math.hypot((point.x - handle.x) * rect.width / rendering.widthPx,
       (point.y - handle.y) * rect.height / rendering.heightPx) <= 12 ? point : null
   }
 
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
-    if (interactionsBlocked || currentGestureOwner.current !== gestureOwner) return
+    if (!navigation.allowsRaw(event.nativeEvent)) return
+    navigation.cancelZoom()
+    if (!cameraView || interactionsBlocked || currentGestureOwner.current !== gestureOwner) return
     if (event.button !== 0 || event.isPrimary === false || dragRef.current) return
+    clearKeyboardAdjustment()
+    if (editor.kind === "distance" || editor.kind === "angle" || editor.kind === "circle" || editor.kind === "landmarks") editor.onViewportActivity?.(true)
     event.currentTarget.focus({ preventScroll: true })
     if (tploKeyboardRef.current !== null) { tploKeyboardRef.current = null; previewTplo(null) }
     if (rotationKeyboardRef.current !== null) { rotationKeyboardRef.current = null; previewRotation(null) }
     const gesture = { owner: gestureOwner, startClient: { x: event.clientX, y: event.clientY } }
+    if (navigation.contextPointerDown(event.nativeEvent)) {
+      dragRef.current = { kind: "context", ...gesture }
+      activePointerRef.current = event.pointerId
+      setPointerActive(true)
+      event.currentTarget.setPointerCapture(event.pointerId)
+      event.preventDefault()
+      return
+    }
+    const comparisonPoint = distanceOverlay?.onQuadrantChange ? pointFromPointer(event) : null
+    const activeHit = comparisonPoint && activeTool === "mark" ? paperSceneRef.current?.hitTest(comparisonPoint) : null
+    const comparison = comparisonPoint && activeHit !== "start" && activeHit !== "end"
+      ? distanceOverlay?.intersections.filter(item => item.firstId === distanceOverlay.selectedId || item.secondId === distanceOverlay.selectedId)
+        .filter(item => Math.hypot(item.center.x - comparisonPoint.x, item.center.y - comparisonPoint.y) <= 20 / (cameraScale))
+        .sort((a, b) => Math.hypot(a.center.x - comparisonPoint.x, a.center.y - comparisonPoint.y)
+          - Math.hypot(b.center.x - comparisonPoint.x, b.center.y - comparisonPoint.y))[0] : undefined
     const rotationPoint = rotationPointFromPointer(event)
     const rotationDrag = rotationPoint && tploGeometry && rotation ? beginTploRotation(tploGeometry.center, rotation.degrees, rotationPoint) : null
-    if (activeTool === "pan") {
-      dragRef.current = { kind: "pan", x: pan.x, y: pan.y, startX: event.clientX, startY: event.clientY,
-        candidateId: tploPicking?.enabled ? tploFromPointer(event)?.id : circlePicking?.enabled ? circleFromPointer(event)?.id : anglePicking?.enabled ? angleFromPointer(event)?.id : distanceFromPointer(event)?.id,
-        candidateFamily: tploPicking?.enabled ? "tplo" : circlePicking?.enabled ? "circle" : anglePicking?.enabled ? "angle" : "distance", ...gesture }
+    if (comparison) {
+      dragRef.current = { kind: "comparison", comparison, ...gesture }
     } else if (rotationDrag) {
       dragRef.current = { ...rotationDrag, ...gesture }
     } else {
-      const rect = imageRef.current?.getBoundingClientRect()
-      if (!rect || event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) return
+      const input = cameraController.input(event)
+      const rect = input?.rect
+      const pointer = input?.point ?? { x: NaN, y: NaN }
+      if (!rect || !viewerInputContains(pointer, rect)) return
       const start = pointFromPointer(event)
       if (!start) return
       if (editor.kind === "tplo") {
-        const candidate = !tploPlacement && !tploFragmentDrawing && tploFromPointer(event)
         if (readOnly) return
         if (tploFragmentDrawing) {
           if (tploFragmentCount >= 500) return
@@ -467,9 +729,6 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
         } else if (tploPlacement) {
           dragRef.current = { kind: "place-tplo", step: tploPlacement.step, moved: false, ...gesture }
           setPlacementCursor({ owner: gestureOwner, point: start })
-        } else if (candidate && candidate.id.toLowerCase() !== editor.id.toLowerCase()) {
-          dragRef.current = { kind: "pan", x: pan.x, y: pan.y, startX: event.clientX, startY: event.clientY,
-            candidateId: candidate.id, candidateFamily: "tplo", ...gesture }
         } else {
           if (!originEditable) return
           const hit = tploPartFromPointer(event), drag = tploGeometry && beginTploDrag(tploGeometry, hit, start)
@@ -484,18 +743,15 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
           dragRef.current = { kind: "place-angle", step: anglePlacement.step, ...gesture }
           setPlacementCursor({ owner: gestureOwner, point: start })
         } else {
-          const candidate = angleFromPointer(event)
-          if (candidate && candidate.id.toLowerCase() !== editor.id.toLowerCase()) {
-            dragRef.current = { kind: "pan", x: pan.x, y: pan.y, startX: event.clientX, startY: event.clientY,
-              candidateId: candidate.id, candidateFamily: "angle", ...gesture }
-          } else {
-            const hit = anglePartFromPointer(event)
-            const drag = angleGeometry && beginAngleDrag(angleGeometry, hit, start)
-            if (!drag || !hit) return
-            dragRef.current = { ...drag, ...gesture }
-            setHoveredAnglePart(hit)
-            editor.onKeyboardTargetChange?.(hit)
-          }
+          const hit = anglePartFromPointer(event)
+          const drag = angleGeometry && beginAngleDrag(angleGeometry, hit, start)
+          if (!drag || !hit) return
+          dragRef.current = { kind: "angle-tool", session: new ViewerToolGesture(event, {
+            update: point => angleFromDrag(drag, point, rendering),
+            precision: hit !== "body" ? () => paperSceneRef.current?.toggleToolPrecision({ family: "angle", point: hit }) : undefined,
+          }), ...gesture }
+          setHoveredAnglePart(hit)
+          editor.onKeyboardTargetChange?.(hit)
         }
       } else if (editor.kind === "landmarks") {
         if (landmarksPlacement) {
@@ -505,7 +761,10 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
           const hit = landmarksPartFromPointer(event)
           const drag = landmarksGeometry && beginLandmarksDrag(landmarksGeometry, hit, start)
           if (!drag || !hit) return
-          dragRef.current = { ...drag, ...gesture }
+          dragRef.current = { kind: "landmarks-tool", session: new ViewerToolGesture(event, {
+            update: point => landmarksFromDrag(drag, point, rendering),
+            precision: drag.kind === "resize-landmarks" ? () => paperSceneRef.current?.toggleToolPrecision({ family: "landmarks", point: drag.point }) : undefined,
+          }), ...gesture }
           setHoveredLandmarksPart(hit)
           editor.onKeyboardTargetChange?.(hit)
         }
@@ -514,31 +773,22 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
           dragRef.current = { kind: "place-circle", step: circlePlacement.step, ...gesture }
           setPlacementCursor({ owner: gestureOwner, point: start })
         } else {
-          const candidate = circleFromPointer(event)
-          if (candidate && candidate.id.toLowerCase() !== editor.id.toLowerCase()) {
-            dragRef.current = { kind: "pan", x: pan.x, y: pan.y, startX: event.clientX, startY: event.clientY,
-              candidateId: candidate.id, candidateFamily: "circle", ...gesture }
-          } else {
-            const hit = circlePartFromPointer(event)
-            const drag = circleGeometry && beginCircleDrag(circleGeometry, hit, start)
-            if (!drag || !hit) return
-            dragRef.current = { ...drag, ...gesture }
-            setHoveredCirclePart(hit)
-            editor.onKeyboardTargetChange?.(hit === "center" ? "body" : hit)
-          }
+          const hit = circlePartFromPointer(event)
+          const precision = paperSceneRef.current?.circlePrecisionTarget(start)
+          const drag = circleGeometry && beginCircleDrag(circleGeometry, hit, start,
+            precision === "edge")
+          if (!drag || !hit) return
+          dragRef.current = { kind: "circle-tool", session: new ViewerToolGesture(event, {
+            update: point => circleFromDrag(drag, point, rendering),
+            precision: precision ? () => paperSceneRef.current?.toggleToolPrecision({ family: "circle", point: precision }) : undefined,
+          }), ...gesture }
+          setHoveredCirclePart(hit)
+          editor.onKeyboardTargetChange?.(hit === "center" ? "body" : hit)
         }
       } else {
-        const hit = markerPartFromPointer(event)
-        if (editor.kind === "distance" && editor.intent === "update") {
-          const candidate = distanceFromPointer(event)
-          if (candidate && candidate.id !== editor.id) {
-            dragRef.current = { kind: "pan", x: pan.x, y: pan.y, startX: event.clientX, startY: event.clientY, candidateId: candidate.id, ...gesture }
-          } else if (!hit) return
-        }
-        if (editor.kind === "distance" && editor.intent === "create" && marker && !hit) return
-        setHoveredMarkerPart(hit)
-        if (!dragRef.current) dragRef.current = { ...beginMarkerDrag(marker, markerKind, hit, start), ...gesture }
-        if (editor.kind === "distance" && hit && hit !== "edge") editor.onKeyboardTargetChange?.(hit)
+        const result = markerTools.pointer.begin(event)
+        if (result.kind !== "edit") return
+        dragRef.current = { kind: "marker-tool", ...gesture }
       }
     }
     activePointerRef.current = event.pointerId
@@ -549,6 +799,7 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
   }
 
   function handlePointerMove(event: PointerEvent<HTMLDivElement>) {
+    if (navigation.isReserved() || dragRef.current && !navigation.allowsRaw(event.nativeEvent)) return
     if (interactionsBlocked || currentGestureOwner.current !== gestureOwner) return
     const drag = dragRef.current
     if (!drag) {
@@ -559,16 +810,16 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
       else if (editor.kind === "circle") setHoveredCirclePart(circlePartFromPointer(event))
       else if (editor.kind === "landmarks") setHoveredLandmarksPart(landmarksPartFromPointer(event))
       else if (editor.kind === "tplo") setHoveredTploPart(tploPartFromPointer(event))
-      else setHoveredMarkerPart(markerPartFromPointer(event))
+      else markerTools.pointer.move(event)
       return
     }
     if (activePointerRef.current !== event.pointerId) return
     if (drag.owner !== gestureOwner) { handlePointerCancel(event); return }
-    if ((readOnly || activeTool !== "mark") && drag.kind !== "pan") { handlePointerCancel(event); return }
-    if (drag.kind === "pan") {
-      setPan({ x: drag.x + event.clientX - drag.startX, y: drag.y + event.clientY - drag.startY })
-      return
-    }
+    if (drag.kind === "context") { navigation.contextPointerMove(event.nativeEvent); return }
+    if ((readOnly || activeTool !== "mark") && drag.kind !== "comparison") { handlePointerCancel(event); return }
+    if (drag.kind === "marker-tool") { markerTools.pointer.move(event); return }
+    if (drag.kind === "comparison") return
+
     if (drag.kind === "place-angle" || drag.kind === "place-circle" || drag.kind === "place-landmarks" || drag.kind === "place-tplo") {
       if (drag.kind === "place-landmarks" && Math.hypot(event.clientX - drag.startClient.x, event.clientY - drag.startClient.y) >= MIN_DISTANCE_DRAG_PX) drag.moved = true
       if (drag.kind === "place-tplo" && Math.hypot(event.clientX - drag.startClient.x, event.clientY - drag.startClient.y) >= MIN_DISTANCE_DRAG_PX) drag.moved = true
@@ -583,43 +834,40 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
       if (degrees !== null) previewRotation(degrees)
     } else if (drag.kind === "tplo-drag") {
       previewTplo(tploFromDrag(drag, end, rendering))
-    } else if (isAngleDrag(drag)) {
-      const next = angleFromDrag(drag, end, rendering)
-      if (next) previewAngle(next)
-    } else if (isCircleDrag(drag)) {
-      const next = circleFromDrag(drag, end, rendering)
-      if (next) previewCircle(next)
-    } else if (isLandmarksDrag(drag)) {
-      previewLandmarks(landmarksFromDrag(drag, end, rendering))
-    } else previewMarker(markerFromDrag(drag, end, rendering, edgeInset))
+    } else if (drag.kind === "angle-tool") {
+      const next = drag.session.preview(event, end)
+      if (next) queueAnglePreview(next)
+    } else if (drag.kind === "circle-tool") {
+      const next = drag.session.preview(event, end)
+      if (next) queueCirclePreview(next)
+    } else if (drag.kind === "landmarks-tool") {
+      const next = drag.session.preview(event, end)
+      if (next) queueLandmarksPreview(next)
+    }
   }
 
   function handlePointerUp(event: PointerEvent<HTMLDivElement>) {
+    if (!navigation.allowsRaw(event.nativeEvent)) return
     if (interactionsBlocked || currentGestureOwner.current !== gestureOwner) return
     const drag = dragRef.current
     if (!drag || activePointerRef.current !== event.pointerId) return
     if (drag.owner !== gestureOwner) { handlePointerCancel(event); return }
-    let committedMarker = marker
+    if (drag.kind === "context") {
+      navigation.contextPointerUp(event.nativeEvent)
+      dragRef.current = null; activePointerRef.current = null; setPointerActive(false)
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+      return
+    }
     let committedAngle = angleGeometry
+    if (drag.kind === "comparison" && distanceOverlay?.onQuadrantChange
+      && Math.hypot(event.clientX - drag.startClient.x, event.clientY - drag.startClient.y) < MIN_DISTANCE_DRAG_PX) {
+      const point = pointFromPointer(event)
+      if (point) distanceOverlay.onQuadrantChange(drag.comparison.firstId, drag.comparison.secondId,
+        quadrantAtPoint(drag.comparison, point))
+    }
     let committedCircle = circleGeometry
     let committedLandmarks = landmarksGeometry
     let committedTplo = tploGeometry
-    if (drag.kind === "pan" && drag.candidateId
-      && Math.hypot(event.clientX - drag.startClient.x, event.clientY - drag.startClient.y) < MIN_DISTANCE_DRAG_PX) {
-      if (drag.candidateFamily === "tplo" && tploPicking?.enabled) {
-        setPan({ x: drag.x, y: drag.y })
-        tploPicking.onSelect(drag.candidateId)
-      } else if (drag.candidateFamily === "circle" && circlePicking?.enabled) {
-        setPan({ x: drag.x, y: drag.y })
-        circlePicking.onSelect(drag.candidateId)
-      } else if (drag.candidateFamily === "angle" && anglePicking?.enabled) {
-        setPan({ x: drag.x, y: drag.y })
-        anglePicking.onSelect(drag.candidateId)
-      } else if (drag.candidateFamily !== "angle" && drag.candidateFamily !== "circle" && drag.candidateFamily !== "tplo" && picking?.enabled) {
-        setPan({ x: drag.x, y: drag.y })
-        picking.onSelect(drag.candidateId)
-      }
-    }
     if (drag.kind === "tplo-rotate") {
       const point = pointFromPointer(event)
       const degrees = point && tploRotationFromPointer(drag, point)
@@ -652,7 +900,9 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
         && !drag.moved && Math.hypot(event.clientX - drag.startClient.x, event.clientY - drag.startClient.y) < MIN_DISTANCE_DRAG_PX) {
         editor.onPlacePoint?.(imagePointToNormalized(point, rendering), drag.point)
       }
-    } else if (drag.kind !== "pan" && !readOnly && activeTool === "mark") {
+    } else if (drag.kind === "marker-tool") {
+      markerTools.pointer.end(event)
+    } else if (drag.kind !== "comparison" && !readOnly && activeTool === "mark") {
       const end = pointFromPointer(event)
       if (end) {
         if (drag.kind === "tplo-drag") {
@@ -661,34 +911,23 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
             committedTplo = next
             onTploGeometryChange(next, drag.target)
           } else if (editor.kind === "tplo") editor.onKeyboardTargetChange?.(drag.target)
-        } else if (isAngleDrag(drag)) {
-          const next = angleFromDrag(drag, end, rendering)
-          if (next && Math.hypot(event.clientX - drag.startClient.x, event.clientY - drag.startClient.y) >= MIN_DISTANCE_DRAG_PX) {
+        } else if (drag.kind === "angle-tool") {
+          const next = drag.session.finish(event, end)
+          if (next) {
             committedAngle = next
             onAngleGeometryChange(next)
           }
-        } else if (isCircleDrag(drag)) {
-          const next = circleFromDrag(drag, end, rendering)
-          if (next && Math.hypot(event.clientX - drag.startClient.x, event.clientY - drag.startClient.y) >= MIN_DISTANCE_DRAG_PX) {
+        } else if (drag.kind === "circle-tool") {
+          const next = drag.session.finish(event, end)
+          if (next) {
             committedCircle = next
             onCircleGeometryChange(next)
           }
-        } else if (isLandmarksDrag(drag)) {
-          const next = landmarksFromDrag(drag, end, rendering)
-          if (next && Math.hypot(event.clientX - drag.startClient.x, event.clientY - drag.startClient.y) >= MIN_DISTANCE_DRAG_PX) {
+        } else if (drag.kind === "landmarks-tool") {
+          const next = drag.session.finish(event, end)
+          if (next) {
             committedLandmarks = next
             onLandmarksGeometryChange(next)
-          }
-        } else {
-          const next = markerFromDrag(drag, end, rendering, edgeInset)
-          const deliberateDrag = editor.kind !== "distance"
-            || Math.hypot(event.clientX - drag.startClient.x, event.clientY - drag.startClient.y) >= MIN_DISTANCE_DRAG_PX
-          const validGeometry = next.kind === "line" ? editor.kind === "distance"
-            ? distanceLineHasValidSize(next, drag.kind === "move-line" ? "move" : "reshape")
-            : Math.hypot(next.end.x - next.start.x, next.end.y - next.start.y) >= 2 : next.radiusPx >= 1
-          if (deliberateDrag && validGeometry) {
-            committedMarker = next
-            onMarkerChange(next)
           }
         }
       }
@@ -696,7 +935,6 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
     dragRef.current = null
     activePointerRef.current = null
     setPointerActive(false)
-    previewMarker(null)
     previewAngle(null)
     previewCircle(null)
     previewLandmarks(null)
@@ -709,17 +947,18 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
     else if (editor.kind === "circle") setHoveredCirclePart(circlePartFromPointer(event, committedCircle))
     else if (editor.kind === "landmarks") setHoveredLandmarksPart(landmarksPartFromPointer(event, committedLandmarks))
     else if (editor.kind === "tplo") setHoveredTploPart(tploPartFromPointer(event, committedTplo))
-    else setHoveredMarkerPart(markerPartFromPointer(event, committedMarker))
+    cameraController.consolidate()
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
   }
 
   function handlePointerCancel(event: PointerEvent<HTMLDivElement>) {
+    cameraController.consolidate()
     if (currentGestureOwner.current !== gestureOwner) return
     if (activePointerRef.current !== event.pointerId) return
     dragRef.current = null
     activePointerRef.current = null
     setPointerActive(false)
-    previewMarker(null)
+    cancelMarkerTool(gestureOwner)
     previewAngle(null)
     previewCircle(null)
     previewLandmarks(null)
@@ -728,7 +967,6 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
     rotationKeyboardRef.current = null
     previewRotation(null)
     setPlacementCursor(null)
-    setHoveredMarkerPart(null)
     setHoveredAnglePart(null)
     setHoveredCirclePart(null)
     setHoveredLandmarksPart(null)
@@ -736,19 +974,74 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
   }
 
-  function resetView() {
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
+  function runHistory(direction: HistoryDirection) {
+    if (!history || interactionsBlocked) return
+    navigation.cancelControl(); navigation.cancelZoom(); navigation.cancelMultitouch()
+    interruptGesture()
+    history.setInteractionActive(false)
+    void history.run(direction)
+  }
+
+  function startCameraControl(end?: () => void) {
+    navigation.cancelControl()
+    navigation.cancelMultitouch()
+    navigation.cancelZoom()
+    interruptGesture()
+    if (end) navigation.registerControl(end)
+  }
+
+  useEffect(() => {
+    if (!calibrationFitRequest || !sceneUsable) return
+    const camera = cameraController.presentation.getSnapshot()
+    if (!camera || !getViewerCameraProjection(camera)) return
+    if (!calibrationFitRequest.consume()) return
+    startCameraControl()
+    cameraController.dispatch({ type: "fit" })
+    cameraController.consolidate()
+  }, [calibrationFitRequest, sceneUsable, camera?.viewport.width, camera?.viewport.height])
+
+  function reloadScene(resetCamera: boolean) {
+    startCameraControl()
+    if (resetCamera) {
+      cameraController.dispatch({ type: "reset" })
+      history?.clear()
+      const camera = cameraController.presentation.getSnapshot()
+      if (camera) history?.seedCamera({ center: camera.center, scale: camera.scale, rotation: camera.rotation, mirrored: camera.mirrored })
+    }
+    setChromeVisible(true)
+    setReadOnlyHandOwner(null)
+    setRasterState(null)
+    setTextureState(null)
+    setSceneAttempt(value => value + 1)
+  }
+
+  useEffect(() => {
+    if (!planReset || !resetState || !planReset.needsViewReset()) return
+    const camera = cameraController.presentation.getSnapshot()
+    if (!camera || !getViewerCameraProjection(camera)) return
+    cameraController.dispatch({ type: "mirror", mirrored: false }, false)
+    reloadScene(true)
+    planReset.acknowledgeViewReset(resetState.version)
+  }, [planReset, resetState?.version, camera?.viewport.width, camera?.viewport.height])
+
+  function reloadView() {
+    if (interactionsBlocked) return
+    startCameraControl()
+    if (planReset) void planReset.run()
+    else reloadScene(true)
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (interactionsBlocked || currentGestureOwner.current !== gestureOwner) return
+    if (interactionsBlocked || currentGestureOwner.current !== gestureOwner || event.defaultPrevented
+      || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || !gestureTarget(event.currentTarget, event.target)) return
+    if (navigation.isReserved() && event.key !== "Escape") return
     if (event.key === "Escape") {
+      setChromeVisible(true)
       const pointerId = activePointerRef.current
       dragRef.current = null
       activePointerRef.current = null
       setPointerActive(false)
-      previewMarker(null)
+      cancelMarkerTool(gestureOwner)
       previewAngle(null)
       previewCircle(null)
       previewLandmarks(null)
@@ -757,7 +1050,6 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
       rotationKeyboardRef.current = null
       previewRotation(null)
       setPlacementCursor(null)
-      setHoveredMarkerPart(null)
       setHoveredAnglePart(null)
       setHoveredCirclePart(null)
       setHoveredLandmarksPart(null)
@@ -766,7 +1058,43 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
       if (editor.kind !== "distance" && editor.kind !== "angle" && editor.kind !== "circle" && editor.kind !== "landmarks" && editor.kind !== "tplo") onToolChange("pan")
       return
     }
-    if ((editor.kind === "distance" || editor.kind === "angle" || editor.kind === "circle" || editor.kind === "landmarks" || editor.kind === "tplo") && dragRef.current) return
+    if (dragRef.current) return
+    const liveCamera = cameraController.presentation.getSnapshot()
+    const delta = viewerKeyboardDelta(liveCamera, event.key) ?? undefined
+    const keyInput = { key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, delta }
+    const rotationStep = viewerRotationStep(event.key)
+    const heldKey = viewerKeyboardKey(event.key)
+    const hand = !readOnly && activeTool === "pan" || readOnlyHandOwner === gestureOwner
+    const selected = Boolean(marker || angleGeometry || circleGeometry || landmarksGeometry || tploGeometry
+      || picking?.selectedId || anglePicking?.selectedId || circlePicking?.selectedId || tploPicking?.selectedId
+      || distanceOverlay?.selectedId || angleOverlay?.selectedId || circleOverlay?.selectedId || tploOverlay?.selectedId)
+    const clinicalRotation = editor.kind === "tplo" && !hand && !readOnly && activeTool === "mark" && rotation?.active && rotation.enabled
+    if (rotationStep !== null && clinicalRotation && !creationArmed) {
+      if (event.altKey) return
+      event.preventDefault()
+      if (tploKeysRef.current.owner !== gestureOwner) tploKeysRef.current = { owner: gestureOwner, keys: new Set() }
+      if (event.repeat && !tploKeysRef.current.keys.has(heldKey)) return
+      tploKeysRef.current.keys.add(heldKey)
+      const degrees = rotationPreviewRef.current?.owner === gestureOwner ? rotationPreviewRef.current.degrees : rotation!.degrees
+      rotationKeyboardRef.current = gestureOwner
+      previewRotation(Math.max(-180, Math.min(180, degrees + rotationStep)))
+      return
+    }
+    if (liveCamera && !event.altKey && (rotationStep !== null || delta && (hand || !selected && !creationArmed))) {
+      if (event.repeat && !cameraKeys.current.has(heldKey)) return
+      const command = viewerKeyboardCameraCommand(liveCamera, event.key)
+      if (command) {
+        if (!cameraKeys.current.size) startCameraControl()
+        cameraKeys.current.add(heldKey)
+        cameraController.dispatch(command, false)
+        event.preventDefault()
+      }
+      return
+    }
+    if (delta && editor.kind !== "tplo" && !readOnly && activeTool === "mark" && !creationArmed) {
+      if (event.repeat && !clinicalKeys.current.has(event.key)) return
+      clinicalKeys.current.add(event.key)
+    }
     if (editor.kind === "tplo") {
       if (readOnly || activeTool !== "mark" || event.ctrlKey || event.metaKey || event.altKey) return
       if (tploPlacement || tploFragmentDrawing) {
@@ -776,7 +1104,7 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
           if (tploKeysRef.current.owner !== gestureOwner) tploKeysRef.current = { owner: gestureOwner, keys: new Set() }
           if (event.repeat && !tploKeysRef.current.keys.has(event.key)) return
           if (!event.repeat) tploKeysRef.current.keys.add(event.key)
-          const key = { key: event.key, shiftKey: event.shiftKey }
+          const key = keyInput
           setPlacementCursor(current => {
             const origin = current?.owner === gestureOwner ? current.point : tploFragmentDrawing ? tploGeometry?.fragment?.at(-1) ?? null : null
             const point = tploPlacementFromKeyboard(tploPlacement ?? { step: "center" }, origin, key, rendering, mirrored)
@@ -809,13 +1137,11 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
       }
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
       event.preventDefault()
-      // A repeat after Esc/focus/context loss still belongs to the cancelled
-      // key hold. Require a fresh press to start another keyboard gesture.
       if (tploKeysRef.current.owner !== gestureOwner) tploKeysRef.current = { owner: gestureOwner, keys: new Set() }
       if (event.repeat && !tploKeysRef.current.keys.has(event.key)) return
       if (!event.repeat) tploKeysRef.current.keys.add(event.key)
       const previous = tploPreviewRef.current?.owner === gestureOwner ? tploPreviewRef.current.geometry : tploGeometry
-      const next = tploFromKeyboard(previous, editor.keyboardTarget ?? "body", event, rendering, mirrored)
+      const next = tploFromKeyboard(previous, editor.keyboardTarget ?? "body", keyInput, rendering, mirrored)
       if (next) { tploKeyboardRef.current = gestureOwner; previewTplo(next) }
       return
     }
@@ -824,7 +1150,7 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
         if (readOnly || activeTool !== "mark" || event.ctrlKey || event.metaKey || event.altKey) return
         if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
           event.preventDefault()
-          const key = { key: event.key, shiftKey: event.shiftKey }
+          const key = keyInput
           setPlacementCursor(current => {
             const point = landmarksPlacementFromKeyboard(landmarksPlacement, current?.owner === gestureOwner ? current.point : null, key, rendering, mirrored)
             return point ? { owner: gestureOwner, point } : current
@@ -846,8 +1172,9 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
       }
       if (readOnly || activeTool !== "mark" || !landmarksGeometry || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
       event.preventDefault()
-      const next = landmarksFromKeyboard(landmarksGeometry, editor.keyboardTarget ?? "body", event, rendering, mirrored)
-      if (next) onLandmarksGeometryChange(next)
+      const previous = keyboardDraft.current?.kind === "landmarks" && keyboardDraft.current.owner === gestureOwner ? keyboardDraft.current.geometry : landmarksGeometry
+      const next = landmarksFromKeyboard(previous, editor.keyboardTarget ?? "body", keyInput, rendering, mirrored)
+      if (next) { keyboardDraft.current = { owner: gestureOwner, kind: "landmarks", geometry: next }; previewLandmarks(next) }
       return
     }
     if (editor.kind === "circle") {
@@ -867,8 +1194,9 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
       }
       if (readOnly || activeTool !== "mark" || !circleGeometry || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
       event.preventDefault()
-      const next = circleFromKeyboard(circleGeometry, editor.keyboardTarget ?? "body", event, rendering, mirrored)
-      if (next) onCircleGeometryChange(next)
+      const previous = keyboardDraft.current?.kind === "circle" && keyboardDraft.current.owner === gestureOwner ? keyboardDraft.current.geometry : circleGeometry
+      const next = circleFromKeyboard(previous, editor.keyboardTarget ?? "body", keyInput, rendering, mirrored)
+      if (next) { keyboardDraft.current = { owner: gestureOwner, kind: "circle", geometry: next }; previewCircle(next) }
       return
     }
     if (editor.kind === "angle") {
@@ -888,16 +1216,46 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
       }
       if (readOnly || activeTool !== "mark" || !angleGeometry || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
       event.preventDefault()
-      const next = angleFromKeyboard(angleGeometry, editor.keyboardTarget ?? "body", event, rendering, mirrored)
-      if (next) onAngleGeometryChange(next)
+      const previous = keyboardDraft.current?.kind === "angle" && keyboardDraft.current.owner === gestureOwner ? keyboardDraft.current.geometry : angleGeometry
+      const next = angleFromKeyboard(previous, editor.keyboardTarget ?? "body", keyInput, rendering, mirrored)
+      if (next) { keyboardDraft.current = { owner: gestureOwner, kind: "angle", geometry: next }; previewAngle(next) }
       return
     }
-    if (readOnly || activeTool !== "mark" || !marker || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
-    event.preventDefault()
-    const next = editor.kind === "distance" && marker.kind === "line"
-      ? distanceMarkerFromKeyboard(marker, editor.keyboardTarget ?? "body", event, rendering, mirrored)
-      : markerFromKeyboard(marker, event, rendering, edgeInset, mirrored)
-    if (next) onMarkerChange(next, "keyboard")
+    markerTools.keyDown(event, delta)
+  }
+
+  function handleKeyboardRelease(released: string) {
+    const key = viewerKeyboardKey(released)
+    markerTools.keyUp(key)
+    if (cameraKeys.current.delete(key) && !cameraKeys.current.size) cameraController.settle()
+    if (clinicalKeys.current.delete(key) && !clinicalKeys.current.size) {
+      const draft = keyboardDraft.current
+      keyboardDraft.current = null
+      if (draft?.owner === gestureOwner && currentGestureOwner.current === gestureOwner && !readOnly && activeTool === "mark" && !interactionsBlocked) {
+        if (draft.kind === "angle") { previewAngle(null); onAngleGeometryChange(draft.geometry) }
+        if (draft.kind === "circle") { previewCircle(null); onCircleGeometryChange(draft.geometry) }
+        if (draft.kind === "landmarks") { previewLandmarks(null); onLandmarksGeometryChange(draft.geometry) }
+      }
+    }
+
+    adjustmentKeys.current.delete(key)
+    setKeyboardAdjusting(adjustmentKeys.current.size > 0)
+    const tploKeys = tploKeysRef.current.owner === gestureOwner ? tploKeysRef.current.keys : null
+    tploKeys?.delete(key)
+    if (tploKeys?.size === 0 && tploKeyboardRef.current === gestureOwner && currentGestureOwner.current === gestureOwner
+      && editor.kind === "tplo" && !readOnly && activeTool === "mark" && !interactionsBlocked) {
+      const next = tploPreviewRef.current?.owner === gestureOwner ? tploPreviewRef.current.geometry : null
+      tploKeyboardRef.current = null
+      previewTplo(null)
+      if (next) onTploGeometryChange(next, editor.keyboardTarget ?? "body")
+    }
+    if (tploKeys?.size === 0 && rotationKeyboardRef.current === gestureOwner && currentGestureOwner.current === gestureOwner
+      && rotation?.enabled && !readOnly && activeTool === "mark" && !interactionsBlocked) {
+      const next = rotationPreviewRef.current?.owner === gestureOwner ? rotationPreviewRef.current.degrees : null
+      rotationKeyboardRef.current = null
+      previewRotation(null)
+      if (next !== null) rotation.onChange(next)
+    }
   }
 
   async function toggleFullscreen() {
@@ -907,111 +1265,158 @@ function CaseImageViewer({ brightness, contrast, inverted, mirrored = false, int
     else await section.requestFullscreen()
   }
 
+  async function downloadImage() {
+    if (interactionsBlocked || currentRaster?.status !== "ready" || downloadState?.owner === downloadOwner && downloadState.status === "saving") return
+    const canvas = viewportRef.current?.querySelector<HTMLCanvasElement>("canvas[data-paper-marker-overlay]")
+    if (!canvas || !paperSceneRef.current?.isAvailable()) return
+    const request = {}, owner = downloadOwner
+    downloadRequest.current = request
+    setDownloadState({ owner, status: "saving" })
+    try {
+      cameraController.presentation.settle()
+      const blob = await createViewerJpeg(canvas, inverted ? "#ffffff" : "#000000")
+      if (downloadContext.current !== owner || downloadRequest.current !== request) return
+      saveViewerJpeg(blob, name, canvas.ownerDocument)
+      setDownloadState(null)
+    } catch {
+      if (downloadContext.current === owner && downloadRequest.current === request) setDownloadState({ owner, status: "error" })
+    } finally { if (downloadRequest.current === request) downloadRequest.current = null }
+  }
+
+  const historyState = useSyncExternalStore(history?.subscribe ?? noHistorySubscription,
+    history?.getSnapshot ?? noHistorySnapshot, noHistorySnapshot)
+  const navigationHintId = useId()
   return (
     <section aria-label={t("region")} data-image-viewer className={`relative order-2 flex min-h-[32rem] min-w-0 flex-col overflow-hidden rounded-[var(--radius-token-md)] border border-border text-white lg:col-start-2 lg:row-start-1 lg:min-h-0 lg:order-none fullscreen:rounded-none fullscreen:border-0 ${inverted ? "bg-[var(--case-viewer-canvas-inverted)]" : "bg-[var(--case-viewer-shell)]"}`} ref={sectionRef}
-      onKeyDownCapture={trackAdjustmentKey} onKeyUpCapture={event => {
-        adjustmentKeys.current.delete(event.key)
-        setKeyboardAdjusting(adjustmentKeys.current.size > 0)
-        const tploKeys = tploKeysRef.current.owner === gestureOwner ? tploKeysRef.current.keys : null
-        tploKeys?.delete(event.key)
-        if (tploKeys?.size === 0 && tploKeyboardRef.current === gestureOwner && currentGestureOwner.current === gestureOwner
-          && editor.kind === "tplo" && !readOnly && activeTool === "mark" && !interactionsBlocked) {
-          const next = tploPreviewRef.current?.owner === gestureOwner ? tploPreviewRef.current.geometry : null
-          tploKeyboardRef.current = null
-          previewTplo(null)
-          if (next) onTploGeometryChange(next, editor.keyboardTarget ?? "body")
-        }
-        if (tploKeys?.size === 0 && rotationKeyboardRef.current === gestureOwner && currentGestureOwner.current === gestureOwner
-          && rotation?.enabled && !readOnly && activeTool === "mark" && !interactionsBlocked) {
-          const next = rotationPreviewRef.current?.owner === gestureOwner ? rotationPreviewRef.current.degrees : null
-          rotationKeyboardRef.current = null
-          previewRotation(null)
-          if (next !== null) rotation.onChange(next)
-        }
-      }} onBlurCapture={clearKeyboardAdjustment}>
-      <div className={`flex min-h-0 flex-1 flex-col ${interactionsBlocked ? "pointer-events-none" : ""}`} inert={interactionsBlocked}>
-        <div className="flex min-h-14 shrink-0 items-center justify-center px-4 py-2">
-          <div aria-label={t("tools")} className={`${VIEWER_TOOLBAR_CLASS_NAME} overflow-x-auto`} role="toolbar">
-            {!readOnly ? <ViewerButton disabled={interactionsBlocked} active={activeTool === "mark"} label={editor.kind === "tplo" ? tTplo("viewer.adjust") : editor.kind === "landmarks" ? tLandmarks(landmarksPlacement ? "placement.mark" : "viewer.adjust") : editor.kind === "circle" ? tCircle(circlePlacement ? "placement.mark" : "viewer.adjust") : editor.kind === "angle" ? tAngle("viewer.adjust") : editor.kind === "distance" ? tDistance(editor.intent === "update" ? "adjust" : "draw") : t("mark")} onClick={() => onToolChange("mark")}><Crosshair aria-hidden="true" /></ViewerButton> : null}
-            <ViewerButton disabled={interactionsBlocked} active={activeTool === "pan"} label={t("pan")} onClick={() => onToolChange("pan")}><Hand aria-hidden="true" /></ViewerButton>
-            <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-white/15" />
-            <ViewerButton disabled={interactionsBlocked} label={t("zoomOut")} onClick={() => setZoom((value) => Math.max(0.5, Number((value - 0.25).toFixed(2))))}><ZoomOut aria-hidden="true" /></ViewerButton>
-            <span className="min-w-9 text-center font-data text-[10px] tabular-nums text-white/70">{Math.round(zoom * 100)}%</span>
-            <ViewerButton disabled={interactionsBlocked} label={t("zoomIn")} onClick={() => setZoom((value) => Math.min(4, Number((value + 0.25).toFixed(2))))}><ZoomIn aria-hidden="true" /></ViewerButton>
-            <ViewerButton disabled={interactionsBlocked} label={t("fit")} onClick={resetView}><RotateCcw aria-hidden="true" /></ViewerButton>
-            <ViewerButton disabled={interactionsBlocked} label={t(isFullscreen ? "exitFullscreen" : "fullscreen")} onClick={() => void toggleFullscreen()}>{isFullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}</ViewerButton>
-          </div>
+      onKeyDownCapture={trackAdjustmentKey} onBlurCapture={clearKeyboardAdjustment}>
+      <div className={`flex min-h-0 flex-1 flex-col ${interactionNotice ? "pointer-events-none" : ""}`} inert={Boolean(interactionNotice)}>
+        <div className="flex min-h-12 shrink-0 items-center justify-center px-2 py-1">
+          <ViewerTopToolbar label={t("tools")} tool={activeTool} readOnly={readOnly} disabled={interactionsBlocked}
+            toolActive={!readOnly || readOnlyHandOwner === gestureOwner} toolsLabel={t("interactionTools")} markLabel={t("selectAdjust")}
+            panLabel={t("pan")} panHint={t("panHint")}
+            onMark={() => { setChromeVisible(true); setReadOnlyHandOwner(null); onToolChange("mark") }}
+            onPan={() => { setChromeVisible(true); if (readOnly) setReadOnlyHandOwner(value => value === gestureOwner ? null : gestureOwner); else onToolChange("pan") }}
+            downloadLabel={t("download")} downloadHint={t("downloadHint")} downloadDisabled={interactionsBlocked || currentRaster?.status !== "ready"}
+            downloading={downloadState?.owner === downloadOwner && downloadState.status === "saving"} onDownload={() => void downloadImage()}
+            reloadLabel={t("reload")} reloadHint={t("reloadHint")} reloadDisabled={interactionsBlocked || Boolean(planReset && !resetState?.canStart)}
+            reloading={Boolean(planReset && resetState?.pending)} onReload={reloadView}
+            fullscreenLabel={t(isFullscreen ? "exitFullscreen" : "fullscreen")} fullscreen={isFullscreen} onFullscreen={() => void toggleFullscreen()}
+            portalContainer={sectionRef.current} />
         </div>
+        {viewerState ? <ViewerVisualStateControls controller={viewerState} /> : null}
+        {downloadState?.owner === downloadOwner && downloadState.status === "error" ? <p role="alert" className="px-3 pb-2 text-center text-xs text-white/80">{t("downloadError")}</p> : null}
+        {planReset && resetState?.active ? <div role="status" className="flex flex-wrap items-center justify-center gap-2 px-3 py-1 text-xs">
+          <span>{t(resetState.pending ? "resetSaving" : resetState.phase === "uncertain" ? "resetUncertain" : resetState.phase === "conflict" ? "resetConflict" : "resetError")}</span>
+          {resetState.canCheck ? <button type="button" className="rounded px-2 py-1 underline focus-visible:ring-2" onClick={() => void planReset.recover(true)}>{t("history.check")}</button> : null}
+          {resetState.canRetry ? <button type="button" className="rounded px-2 py-1 underline focus-visible:ring-2" onClick={() => void planReset.recover(false)}>{t("history.retry")}</button> : null}
+          {resetState.canDiscard ? <button type="button" className="rounded px-2 py-1 underline focus-visible:ring-2" onClick={() => planReset.discard()}>{t("history.discard")}</button> : null}
+        </div> : null}
+        {history && historyState && (historyState.canCheck || historyState.canRetry || historyState.canDiscard) ? <div role="status" className="flex flex-wrap items-center justify-center gap-2 px-3 py-1 text-xs">
+          <span>{t(historyState.reason === "conflict" ? "history.conflict" : historyState.reason === "uncertain" ? "history.uncertain" : "history.error")}</span>
+          {historyState.canCheck ? <button type="button" className="rounded px-2 py-1 underline focus-visible:ring-2" onClick={() => void history.recover(true)}>{t("history.check")}</button> : null}
+          {historyState.canRetry ? <button type="button" className="rounded px-2 py-1 underline focus-visible:ring-2" onClick={() => void history.recover(false)}>{t("history.retry")}</button> : null}
+          {historyState.canDiscard ? <button type="button" className="rounded px-2 py-1 underline focus-visible:ring-2" onClick={() => history.discard()}>{t("history.discard")}</button> : null}
+        </div> : null}
         <div className="relative min-h-[26rem] flex-1 lg:min-h-0">
+          <p id={navigationHintId} className="sr-only">{t("navigationHint")}</p>
           <div
             aria-label={!readOnly && editor.kind === "tplo" ? tTplo(rotation?.active ? "simulation.hint" : tploFragmentDrawing ? "fragment.keyboardHint" : tploPlacement ? "placement.keyboardHint" : "viewer.keyboardHint") : !readOnly && editor.kind === "landmarks" ? tLandmarks(landmarksPlacement ? "placement.keyboardHint" : "viewer.keyboardHint") : !readOnly && editor.kind === "circle" ? circlePlacement ? tCircle("placement.keyboardHint", { step: tCircle(`placement.${circlePlacement.step}Hint`) }) : tCircle("viewer.keyboardHint") : !readOnly && editor.kind === "angle" ? anglePlacement ? tAngle("placement.keyboardHint", { step: tAngle(`placement.${anglePlacement.step}Hint`) }) : tAngle("viewer.keyboardHint") : !readOnly && editor.kind === "distance" ? tDistance("keyboardHint") : t(readOnly ? "region" : "keyboardHint")}
             className={`absolute inset-0 overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset touch-none ${inverted ? "bg-[var(--case-viewer-canvas-inverted)] focus-visible:ring-black/50" : "bg-[var(--case-viewer-canvas)] focus-visible:ring-white/50"} ${activeTool === "pan" ? "cursor-grab active:cursor-grabbing" : (editor.kind === "tplo" ? hoveredTploPart : editor.kind === "landmarks" ? hoveredLandmarksPart : editor.kind === "circle" ? hoveredCirclePart : editor.kind === "angle" ? hoveredAnglePart : hoveredMarkerPart) ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair"}`}
             data-calibration-viewport
+            aria-describedby={navigationHintId}
+            aria-disabled={!sceneUsable}
             onKeyDown={handleKeyDown}
             onLostPointerCapture={handlePointerCancel}
             onPointerCancel={handlePointerCancel}
             onPointerDown={handlePointerDown}
-            onPointerLeave={() => { if (!dragRef.current) { setHoveredMarkerPart(null); setHoveredAnglePart(null); setHoveredCirclePart(null); setHoveredLandmarksPart(null); setHoveredTploPart(null); setPlacementCursor(null) } }}
+            onPointerEnter={() => { if (editor.kind === "distance" || editor.kind === "angle" || editor.kind === "circle" || editor.kind === "landmarks") editor.onViewportActivity?.(true) }}
+            onPointerLeave={() => {
+              if (editor.kind === "distance" || editor.kind === "angle" || editor.kind === "circle" || editor.kind === "landmarks") editor.onViewportActivity?.(false)
+              if (!dragRef.current) { markerTools.pointer.leave(); setHoveredAnglePart(null); setHoveredCirclePart(null); setHoveredLandmarksPart(null); setHoveredTploPart(null); setPlacementCursor(null) }
+            }}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             ref={viewportRef}
             role="group"
             tabIndex={interactionsBlocked ? -1 : 0}
           >
-            {displayWidth > 0 ? (
-              <div
-                className="absolute top-1/2 left-1/2 select-none"
-                ref={imageRef}
-                data-image-mirrored={mirrored}
-                style={{ width: displayWidth, height: displayHeight, transform: `translate(-50%, -50%) translate(${pan.x}px, ${pan.y}px) scale(${zoom})${mirrored ? " scaleX(-1)" : ""}` }}
-              >
-                <ViewerTploImageLayer key={`${imageKey}:${rendering.url}`} url={rendering.url} widthPx={rendering.widthPx} heightPx={rendering.heightPx}
-                  alt={t("imageAlt", { name })} imageKey={imageKey} filter={`brightness(${brightness}%) contrast(${contrast}%)${inverted ? " invert(1)" : ""}`}
-                  onLoad={onImageLoad} onError={onImageError} onTextureError={onTextureError} simulation={simulation}
-                  onTextureState={setTextureState} attempt={textureAttempt} />
-                <svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full overflow-visible" viewBox={`0 0 ${rendering.widthPx} ${rendering.heightPx}`}>
-                  {simulation ? <polygon data-tplo-simulation-contour data-tplo-result-source={simulation.source}
-                    points={simulation.pointsPx.map(point => `${point.x},${point.y}`).join(" ")} fill="none" stroke="var(--radiograph-tplo-result)" strokeWidth={2} vectorEffect="non-scaling-stroke" /> : null}
-                  {renderOverlay?.({ widthPx: rendering.widthPx, heightPx: rendering.heightPx, scale: fitScale * zoom, mirrored, activeGesture: Boolean(draftMarker || draftAngle || draftCircle || draftLandmarks || draftTplo || draftRotation !== null || ((landmarksPlacement || tploPlacement || tploFragmentDrawing) && placementPoint) || (pointerActive && (anglePlacement || circlePlacement || landmarksPlacement || editor.kind === "tplo"))) })}
-                  {rotation?.active && rotation.enabled && tploGeometry && !readOnly ? <ViewerTploRotationOverlay geometry={tploGeometry} degrees={draftRotation ?? rotation.degrees}
-                    scale={fitScale * zoom} mirrored={mirrored} preview={draftRotation !== null || simulation?.source === "preview"} /> : null}
-                  {tploFragmentDrawing ? <ViewerTploFragmentPlacementOverlay points={tploGeometry?.fragment ?? []}
-                    cursor={!readOnly && activeTool === "mark" && tploFragmentCount < 500 ? placementPoint : null}
-                    handleRadius={fitScale * zoom > 0 ? 4 / (fitScale * zoom) : 4} /> : null}
-                  {editor.kind === "tplo" && tploPlacement ? <ViewerTploPlacementOverlay placement={tploPlacement} cursor={!readOnly && activeTool === "mark" ? placementPoint : null}
-                    handleRadius={fitScale * zoom > 0 ? 4 / (fitScale * zoom) : 4} />
-                    : editor.kind === "tplo" ? <ViewerTploEditorOverlay geometry={readOnly ? tploGeometry : draftTplo ?? tploGeometry} editable={!readOnly && originEditable}
-                    handleRadius={fitScale * zoom > 0 ? 4 / (fitScale * zoom) : 4} focusedPart={editor.keyboardTarget}
-                    hoveredPart={activeTool === "mark" && !interactionsBlocked ? hoveredTploPart : null} />
-                    : editor.kind === "angle" && anglePlacement ? <ViewerAnglePlacementOverlay placement={anglePlacement}
-                    cursor={!readOnly && activeTool === "mark" ? placementPoint : null} handleRadius={fitScale * zoom > 0 ? 4 / (fitScale * zoom) : 4} />
-                    : editor.kind === "angle" ? <ViewerAngleEditorOverlay geometry={readOnly ? angleGeometry : draftAngle ?? angleGeometry} editable={!readOnly}
-                    handleRadius={fitScale * zoom > 0 ? 4 / (fitScale * zoom) : 4} focusedPart={editor.keyboardTarget}
-                    hoveredPart={activeTool === "mark" && !interactionsBlocked ? hoveredAnglePart : null} />
-                    : editor.kind === "circle" && circlePlacement ? <ViewerCirclePlacementOverlay placement={circlePlacement}
-                    cursor={!readOnly && activeTool === "mark" ? placementPoint : null} handleRadius={fitScale * zoom > 0 ? 4 / (fitScale * zoom) : 4} />
-                    : editor.kind === "circle" ? <ViewerCircleEditorOverlay geometry={readOnly ? circleGeometry : draftCircle ?? circleGeometry} editable={!readOnly}
-                    handleRadius={fitScale * zoom > 0 ? 4 / (fitScale * zoom) : 4} focusedPart={editor.keyboardTarget}
-                    hoveredPart={activeTool === "mark" && !interactionsBlocked ? hoveredCirclePart : null} />
-                    : editor.kind === "landmarks" && landmarksPlacement ? <ViewerLandmarksPlacementOverlay placement={landmarksPlacement} mirrored={mirrored}
-                    cursor={!readOnly && activeTool === "mark" ? placementPoint : null} handleRadius={fitScale * zoom > 0 ? 4 / (fitScale * zoom) : 4} />
-                    : editor.kind === "landmarks" ? <ViewerLandmarksEditorOverlay geometry={readOnly ? landmarksGeometry : draftLandmarks ?? landmarksGeometry} editable={!readOnly}
-                    mirrored={mirrored} dimensions={rendering}
-                    handleRadius={fitScale * zoom > 0 ? 4 / (fitScale * zoom) : 4} focusedPart={editor.keyboardTarget}
-                    hoveredPart={activeTool === "mark" && !interactionsBlocked ? hoveredLandmarksPart : null} />
-                    : <ViewerEditorOverlay mode={editor.kind === "distance" ? "distance" : "calibration"} editable={!readOnly} handleRadius={fitScale * zoom > 0 ? 4 / (fitScale * zoom) : 4}
-                    focusedPart={editor.kind === "distance" ? editor.keyboardTarget : undefined}
-                    hoveredPart={activeTool === "mark" && !interactionsBlocked ? hoveredMarkerPart : null} marker={readOnly ? marker : draftMarker ?? marker} />}
-                </svg>
-              </div>
-            ) : null}
-            {!editorControls || anglePlacement || circlePlacement || tploPlacement || tploFragmentDrawing ? <div className="pointer-events-none absolute bottom-4 left-4 rounded-full bg-[var(--color-obsidian)] px-3 py-1.5 font-data text-[10px] text-white/75">{editor.kind === "tplo" && activeTool === "mark" ? tploFragmentDrawing ? tTplo("fragment.progress", { count: tploFragmentCount }) : tTplo(tploPlacement ? `placement.${tploPlacement.step}` : "viewer.adjustHint") : editor.kind === "tplo-select" && tploPicking?.enabled ? tTplo("viewer.pickHint") : landmarksPlacement && activeTool === "mark" ? tLandmarks("placement.activePoint", { point: tLandmarks(`points.${landmarksPlacement.activePoint}`) }) : editor.kind === "landmarks" && activeTool === "mark" ? tLandmarks("viewer.adjustHint") : circlePlacement && activeTool === "mark" ? tCircle(`placement.${circlePlacement.step}Hint`) : anglePlacement && activeTool === "mark" ? tAngle(`placement.${anglePlacement.step}Hint`) : editor.kind === "circle-select" && circlePicking?.enabled ? tCircle("pickHint") : editor.kind === "circle" && activeTool === "mark" ? tCircle("viewer.adjustHint") : editor.kind === "angle-select" && anglePicking?.enabled ? tAngle("pickHint") : editor.kind === "angle" && activeTool === "mark" ? tAngle("viewer.adjustHint") : editor.kind === "distance-select" && picking?.enabled ? tDistance("pickHint") : activeTool === "mark" && editor.kind === "distance" && !marker ? tDistance("drawHint") : t(activeTool === "pan" ? "panHint" : marker?.kind === "line" && markerKind === "line" ? "lineEditHint" : marker?.kind === "circle" && markerKind === "circle" ? "circleEditHint" : "markHint")}</div> : null}
+            <span role="img" aria-label={t("imageAlt", { name })} className="sr-only" />
+            {displayWidth > 0 ? <ViewerPaperMarkerOverlay key={sceneOwner} sceneRef={paperSceneRef}
+              onMeasurementGeometryReady={onMeasurementGeometryReady}
+              cameraPresentation={cameraController.presentation}
+              tploOverlay={tploOverlay}
+              simulation={simulation}
+              onTextureState={value => { setTextureState(value); if (value?.status === "error") onTextureError?.() }}
+              tploEditor={editor.kind === "tplo" ? { id: editor.id, geometry: readOnly ? tploGeometry : draftTplo ?? tploGeometry,
+                editable: !readOnly && originEditable, placement: tploPlacement, fragmentDrawing: tploFragmentDrawing,
+                cursor: !readOnly && activeTool === "mark" && (!tploFragmentDrawing || tploFragmentCount < 500) ? placementPoint : null,
+                focusedPart: editor.keyboardTarget, hoveredPart: activeTool === "mark" && !interactionsBlocked ? hoveredTploPart : null,
+                rotation: rotation?.active && rotation.enabled && tploGeometry && !readOnly ? {
+                  degrees: draftRotation ?? rotation.degrees, preview: draftRotation !== null || simulation?.source === "preview",
+                  label: `${draftRotation !== null || simulation?.source === "preview" ? "≈ " : ""}${formatAngleDegrees(draftRotation ?? rotation.degrees, format.number)}`,
+                } : undefined,
+              } : undefined}
+              interactionKey={markerSceneKey}
+              onUnavailable={() => { setPaperUnavailableOwner(sceneOwner); setPaperReadyOwner(value => value === sceneOwner ? null : value) }}
+              raster={{ owner: paperOwner, url: rendering.url, widthPx: rendering.widthPx, heightPx: rendering.heightPx,
+                previewWidthPx: rendering.previewWidthPx, previewHeightPx: rendering.previewHeightPx,
+                brightness, contrast, inverted, attempt: rasterAttempt + textureAttempt }}
+              onRasterState={value => {
+                setRasterState(value)
+                if (value?.status === "ready") onImageLoad?.()
+                else if (value?.status === "error") onImageError?.({ preserveDisplay: value.retained })
+              }}
+              onReady={ready => setPaperReadyOwner(value => ready ? sceneOwner : value === sceneOwner ? null : value)}
+              distanceOverlay={distanceOverlay} activeGesture={overlayView.activeGesture}
+              angleOverlay={angleOverlay} angleEditor={editor.kind === "angle" ? {
+                geometry: readOnly ? angleGeometry : draftAngle ?? angleGeometry, editable: !readOnly,
+                placement: anglePlacement, cursor: !readOnly && activeTool === "mark" ? placementPoint : null,
+                focusedPart: editor.keyboardTarget, hoveredPart: activeTool === "mark" && !interactionsBlocked ? hoveredAnglePart : null,
+              } : undefined}
+              circleOverlay={circleOverlay} circleEditor={editor.kind === "circle" ? {
+                geometry: readOnly ? circleGeometry : draftCircle ?? circleGeometry, editable: !readOnly,
+                placement: circlePlacement, cursor: !readOnly && activeTool === "mark" ? placementPoint : null,
+                focusedPart: editor.keyboardTarget, hoveredPart: activeTool === "mark" && !interactionsBlocked ? hoveredCirclePart : null,
+              } : undefined}
+              landmarksOverlay={landmarksOverlay} landmarksEditor={editor.kind === "landmarks" ? {
+                geometry: readOnly ? landmarksGeometry : draftLandmarks ?? landmarksGeometry, editable: !readOnly,
+                placement: landmarksPlacement, cursor: !readOnly && activeTool === "mark" ? placementPoint : null,
+                focusedPart: editor.keyboardTarget, hoveredPart: activeTool === "mark" && !interactionsBlocked ? hoveredLandmarksPart : null,
+              } : undefined}
+              localScene={markerTools.localScene}
+              calibration={editor.kind === "calibration"}
+              view={{ widthPx: rendering.widthPx, heightPx: rendering.heightPx, width: viewportSize.width, height: viewportSize.height,
+                scale: cameraScale, pan, mirrored }} marker={readOnly ? marker : draftMarker ?? marker} editable={!readOnly}
+              activePart={activeTool === "mark" && !interactionsBlocked ? hoveredMarkerPart ?? (editor.kind === "distance" ? editor.keyboardTarget ?? null : null) : null} /> : null}
           </div>
-          {simulation && textureStatus !== "ready" ? <div role="status" className="absolute bottom-4 right-4 z-20 max-w-56 rounded-[var(--radius-token-sm)] bg-[var(--color-obsidian)] p-2 text-[11px] text-white/80">
+          {!paperReady ? <div data-viewer-renderer-state={paperUnavailableOwner === sceneOwner ? "error" : "loading"} role="status" className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[var(--case-viewer-canvas)] px-6 text-center text-sm text-white/80">
+            <span>{t(paperUnavailableOwner === sceneOwner ? "unavailable" : "loading")}</span>
+            {paperUnavailableOwner === sceneOwner ? <>
+              <span className="max-w-sm text-xs text-white/60">{t("unavailableDescription")}</span>
+              <button type="button" className="rounded-[var(--radius-token-sm)] px-3 py-2 text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70" onClick={() => { interruptGesture(); setSceneAttempt(value => value + 1) }}>{t("retry")}</button>
+            </> : null}
+          </div> : null}
+          {paperReady && !simulation && currentRaster?.status !== "ready" ? <div role="status" className="absolute right-20 bottom-4 left-4 z-20 ml-auto max-w-56 rounded-[var(--radius-token-sm)] bg-[var(--color-obsidian)] p-2 text-[11px] text-white/80">
+            {tPreview(currentRaster?.status === "error" ? "error" : "loading")}
+            {currentRaster?.status === "error" ? <button type="button" onClick={() => { setRasterAttempt(value => value + 1); onImageRetry?.() }}
+              className="mt-1 block rounded-[var(--radius-token-sm)] px-1 py-1 text-white outline-none hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/70">{tPreview("refresh")}</button> : null}
+          </div> : null}
+          {paperReady && simulation && textureStatus !== "ready" ? <div role="status" className="absolute right-20 bottom-4 left-4 z-20 ml-auto max-w-56 rounded-[var(--radius-token-sm)] bg-[var(--color-obsidian)] p-2 text-[11px] text-white/80">
             {tTplo(textureStatus === "error" ? "simulation.textureError" : "simulation.textureLoading")}
             {textureStatus === "error" ? <button type="button" onClick={() => { setTextureAttempt(value => value + 1); onTextureRetry?.() }}
               className="mt-1 block rounded-[var(--radius-token-sm)] px-1 py-1 text-white outline-none hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/70">{tTplo("simulation.textureRetry")}</button> : null}
           </div> : null}
+          <div data-viewer-chrome data-viewer-camera-controls hidden={!chromeVisible}
+            className={`absolute right-3 bottom-3 z-20 flex flex-col items-center gap-1 ${chromeVisible ? "" : "hidden"}`}>
+            <ViewerRotationDial presentation={cameraController.presentation} disabled={interactionsBlocked}
+              label={t("rotate")} hint={t("rotateHint")} valueText={degrees => t("rotationValue", { degrees: format.number(degrees, { maximumFractionDigits: 1 }) })}
+              onStart={startCameraControl} onRotate={degrees => cameraController.dispatch({ type: "rotate", degrees }, false)} onEnd={cameraController.settle} />
+            <div aria-label={t("zoomControls")} role="group" className="flex gap-px overflow-hidden rounded-[var(--radius-token-sm)] bg-[var(--color-obsidian)]">
+              <ViewerButton className="size-7 rounded-none" label={t("zoomOut")} {...navigation.zoomButton(-1)} disabled={interactionsBlocked || navigation.zoomButton(-1).disabled}><Minus aria-hidden="true" /></ViewerButton>
+              <ViewerButton className="size-7 rounded-none" label={t("zoomIn")} {...navigation.zoomButton(1)} disabled={interactionsBlocked || navigation.zoomButton(1).disabled}><Plus aria-hidden="true" /></ViewerButton>
+            </div>
+            <span className="sr-only">{t("zoomValue", { percent: Math.round(zoom * 100) })}</span>
+          </div>
           {contextControls && !pointerActive && !keyboardAdjusting ? <div className="absolute z-30" style={{ left: contextLeft, top: contextTop }}>{contextControls.content}</div> : null}
         </div>
       </div>

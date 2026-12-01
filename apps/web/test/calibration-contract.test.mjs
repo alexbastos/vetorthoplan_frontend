@@ -20,10 +20,20 @@ test("calibration evidence retains its original contract and pinned source while
   assert.equal(fixture.backendRevision, "279139d4c1ea795bd26578e3595f5e38b14b4712")
   assert.match(fixture.backendSourceSha256, /^[0-9a-f]{64}$/)
   assert.equal(fixture.matchingSchemas.length, 7)
+  const viewerState = contract.components.schemas.PlanDocument.properties.viewer_state
+  assert.ok(viewerState.anyOf.some(item => item.$ref === "#/components/schemas/ViewerState"))
+  assert.ok(viewerState.anyOf.some(item => item.type === "null"))
+  assert.equal((contract.components.schemas.PlanDocument.required ?? []).includes("viewer_state"), false)
+  const selectedQuads = contract.components.schemas.PlanLine.properties.selectedQuads
+  assert.equal(selectedQuads.type, "array")
+  assert.equal(selectedQuads.maxItems, 499)
+  assert.equal(selectedQuads.items.$ref, "#/components/schemas/SelectedQuad")
+  assert.equal((contract.components.schemas.PlanLine.required ?? []).includes("selectedQuads"), false)
   for (const name of fixture.matchingSchemas) {
     if (name === "PlanDocument") {
       const { radiographic_quality: _quality, additional_measurements_input: _input, additional_measurements: _results,
-        tplo_correction: _correction, viewport: _viewport, image_transform: _transform, objects, ...properties } = contract.components.schemas[name].properties
+        tplo_correction: _correction, viewport: _viewport, image_transform: _transform, viewer_state: _viewerState,
+        objects, ...properties } = contract.components.schemas[name].properties
       const { objects: originalObjects, ...originalProperties } = capturedContract.components.schemas[name].properties
       assert.deepEqual(properties, originalProperties)
       // New object variants do not change the captured calibration geometry.
@@ -33,7 +43,14 @@ test("calibration evidence retains its original contract and pinned source while
         discriminator: { ...objects.items.discriminator, mapping: originalObjects.items.discriminator.mapping } } }, originalObjects)
     } else assert.deepEqual(contract.components.schemas[name], capturedContract.components.schemas[name], name)
   }
-  assert.deepEqual(contract.paths["/api/v1/images/{image_id}/plan"], capturedContract.paths["/api/v1/images/{image_id}/plan"])
+  const path = "/api/v1/images/{image_id}/plan"
+  const currentPlanPath = structuredClone(contract.paths[path])
+  const capturedPlanPath = structuredClone(capturedContract.paths[path])
+  const validationResponse = currentPlanPath.put.responses[422]
+  assert.equal(validationResponse.description, "Unprocessable Entity")
+  assert.equal(validationResponse.content["application/json"].schema.$ref, "#/components/schemas/ErrorResponse")
+  capturedPlanPath.put.responses[422] = validationResponse
+  assert.deepEqual(currentPlanPath, capturedPlanPath)
   assert.equal(cases.size, 10)
 })
 

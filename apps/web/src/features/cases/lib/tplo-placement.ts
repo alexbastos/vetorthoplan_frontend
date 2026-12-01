@@ -38,13 +38,13 @@ function tploPlacementCursor(placement: TploPlacement, dimensions: ImageDimensio
 }
 
 function tploPlacementFromKeyboard(placement: TploPlacement, cursor: ImagePoint | null,
-  event: { key: string; shiftKey: boolean }, dimensions: ImageDimensions, mirrored: boolean): ImagePoint | null {
+  event: { key: string; shiftKey: boolean; delta?: ImagePoint }, dimensions: ImageDimensions, mirrored: boolean): ImagePoint | null {
   if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) || !dimensionsValid(dimensions)) return null
   const origin = cursor ?? tploPlacementCursor(placement, dimensions)
   if (!origin || !pointValid(origin, dimensions)) return null
   const step = event.shiftKey ? 10 : 1, horizontal = mirrored ? -step : step
-  const dx = event.key === "ArrowLeft" ? -horizontal : event.key === "ArrowRight" ? horizontal : 0
-  const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0
+  const dx = event.delta?.x ?? (event.key === "ArrowLeft" ? -horizontal : event.key === "ArrowRight" ? horizontal : 0)
+  const dy = event.delta?.y ?? (event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0)
   return { x: Math.max(0, Math.min(dimensions.widthPx, origin.x + dx)), y: Math.max(0, Math.min(dimensions.heightPx, origin.y + dy)) }
 }
 

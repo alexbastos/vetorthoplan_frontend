@@ -22,6 +22,7 @@ const { QueryClient } = await import("@tanstack/react-query")
 const { requestCalibrationSave, requestPlanEditSave } = await import("../src/features/cases/lib/image-plan-saving.ts")
 const { applyPlanCommand, planCommandMatches } = await import("../src/features/cases/schemas/image-plan-command.schema.ts")
 const { imagePlanQueryOptions } = await import("../src/features/cases/lib/image-plan-query-options.ts")
+const { casesQueryKeys: keys } = await import("../src/features/cases/hooks/cases-query-keys.ts")
 const { createCaseFetch } = await import("../src/features/cases/services/case-fetch.ts")
 const route = await import("../src/app/api/cases/[caseId]/images/[imageId]/plan/route.ts")
 const editsRoute = await import("../src/app/api/cases/[caseId]/images/[imageId]/plan/edits/route.ts")
@@ -39,171 +40,93 @@ const save = (input, image = f.readyImage, plan = f.initial, write = async (_pat
 const seed = { id: "00000000-0000-4000-8000-000000000af1", label: "Synthetic initial distance" }
 const seededCalibration = { ...command, initialDistance: seed }
 
-for (const kind of ["REFERENCE_LINE", "REFERENCE_CIRCLE"]) test(`recalibration ${kind} updates the same LINE in one PUT, preserves other fields and verifies both effects`, async () => {
-  const original = applyPlanCommand(f.initial.document, seededCalibration)
-  const other = { id: "00000000-0000-4000-8000-000000000af2", type: "ANGLE", start: { x: 0, y: 0 }, vertex: { x: 0.5, y: 0.5 }, end: { x: 1, y: 1 }, visible: true, locked: false }
-  original.objects.push(other)
-  original.objects[0].start = { x: 0.1, y: 0.1 }
-  original.objects[0].measurement = { status: "CALCULATED", values: { length: 50 }, units: { length: "mm" }, calibration_id: "a".repeat(64) }
+for (const kind of ["REFERENCE_LINE", "REFERENCE_CIRCLE"]) test(`recalibration ${kind} preserves independent objects and sends one calibration-only PUT`, async () => {
+  const original = { ...populatedDocument(f), calibration: f.line }
   const current = f.persist({ base_revision: 0, document: original }), before = structuredClone(current)
-  const calibration = kind === "REFERENCE_LINE" ? f.line : f.circle
-  const input = { baseRevision: 1, calibration, distanceId: seed.id }
-  const expected = kind === "REFERENCE_LINE" ? { start: calibration.start, end: calibration.end }
-    : { start: { x: 2 * calibration.center.x - calibration.edge.x, y: 2 * calibration.center.y - calibration.edge.y }, end: calibration.edge }
+  const input = { baseRevision: 1, calibration: kind === "REFERENCE_LINE" ? f.line : f.circle }
   let writes = 0
   const result = await save(input, f.readyImage, current, async (_path, payload) => {
     writes++
     assert.deepEqual(Object.keys(payload).sort(), ["base_revision", "document"])
-    assert.deepEqual(payload.document.calibration, calibration)
-    assert.deepEqual(payload.document.objects[0], { ...seed, type: "LINE", ...expected, visible: true, locked: false })
-    assert.deepEqual(payload.document.objects[1], other)
+    assert.deepEqual(payload.document.calibration, input.calibration)
+    assert.deepEqual(payload.document.objects, original.objects)
+    for (const key of Object.keys(original).filter(key => key !== "calibration")) assert.deepEqual(payload.document[key], original[key])
     return { status: 200, data: f.persist(payload) }
   })
   assert.equal(result.status, 200); assert.equal(writes, 1)
-  assert.equal(result.body.document.objects.filter(object => object.type === "LINE").length, 1)
+  assert.equal(result.body.document.objects.length, original.objects.length)
   assert.equal(planCommandMatches(result.body, input), true)
-  const partial = structuredClone(result.body)
-  partial.document.objects[0].start.x += 0.01
-  assert.equal(planCommandMatches(partial, input), false)
   assert.deepEqual(current, before)
-  for (const alter of [plan => { plan.document.objects[0].locked = true }, plan => { plan.document.objects[0].visible = false }, plan => { plan.document.objects = [] }]) {
-    const invalid = structuredClone(current); alter(invalid)
-    assert.equal((await save(input, f.readyImage, invalid, forbidden)).status, 400)
-  }
 })
 
-test("circle calibration initializes only its in-bounds diameter LINE and never clamps an out-of-bounds legacy circle", async () => {
-  const calibration = f.circle
-  const result = await save({ ...seededCalibration, calibration })
-  assert.equal(result.status, 200)
-  assert.deepEqual(result.body.document.objects[0].start, { x: 2 * calibration.center.x - calibration.edge.x, y: 2 * calibration.center.y - calibration.edge.y })
-  assert.deepEqual(result.body.document.objects[0].end, calibration.edge)
-  assert.equal(result.body.document.objects[0].type, "LINE")
-  const clipped = { ...calibration, center: { x: 0.1, y: 0.1 }, edge: { x: 0.9, y: 0.9 } }
-  assert.equal((await save({ ...seededCalibration, calibration: clipped }, f.readyImage, f.initial, forbidden)).status, 400)
-  // Legacy calibration remains legal without inventing an in-bounds diameter.
-  assert.deepEqual(applyPlanCommand(f.initial.document, { ...command, calibration: clipped }).calibration, clipped)
+test("calibration accepts a partially external circle without creating its invalid opposite diameter as a LINE", async () => {
+  const calibration = { ...f.circle, center: { x: 0.1, y: 0.1 }, edge: { x: 0.9, y: 0.9 } }
+  const input = { ...command, calibration }
+  let writes = 0
+  const result = await save(input, f.readyImage, f.initial, async (_path, payload) => {
+    writes++
+    assert.deepEqual(payload.document.calibration, calibration)
+    assert.deepEqual(payload.document.objects, [])
+    const length = 2 * Math.hypot(0.8 * 2000, 0.8 * 1000)
+    return { status: 200, data: { ...f.initial, revision: 1, updated_at: "2026-12-01T12:00:00Z", document: { ...payload.document,
+      calibration: { ...calibration, result: { calibration_id: "b".repeat(64), reference_length_px: length, mm_per_pixel: calibration.known_diameter_mm / length } } } } }
+  })
+  assert.equal(result.status, 200); assert.equal(writes, 1)
+  assert.deepEqual(result.body.document.objects, [])
 })
 
-test("a lost recalibration response checks the captured LINE update by GET without replaying", async () => {
-  const document = applyPlanCommand(f.initial.document, seededCalibration)
-  const input = { baseRevision: 1, calibration: f.circle, distanceId: seed.id }
-  const prior = f.publicPlan(f.persist({ base_revision: 0, document }))
-  const saved = f.publicPlan(f.persist({ base_revision: 1, document: applyPlanCommand(document, input) }))
-  const queryClient = new QueryClient()
+test("lost calibration-only responses reconcile the reference by GET without creating a LINE or replaying PUT", async () => {
+  const queryClient = new QueryClient(), input = { ...command, calibration: f.circle }
+  const saved = f.publicPlan(f.persist({ base_revision: 0, document: applyPlanCommand(f.initial.document, input) }))
   let writes = 0
   try {
     const uncertain = await requestCalibrationSave(queryClient, { caseId, imageId }, input, { fetchImpl: async (_url, init) => {
       if (init.method === "PUT") { writes++; throw new TypeError("synthetic lost response") }
-      return Response.json(prior)
+      return Response.json(f.publicPlan(f.initial))
     } })
-    assert.equal(uncertain.phase, "uncertain"); assert.equal(uncertain.draft.distanceId, seed.id)
+    assert.equal(uncertain.phase, "uncertain")
+    assert.deepEqual(uncertain.draft, input)
     const confirmed = await requestCalibrationSave(queryClient, { caseId, imageId }, uncertain.draft, { checkOnly: true, fetchImpl: async (_url, init) => {
       assert.equal(init.method, "GET"); return Response.json(saved)
     } })
     assert.equal(confirmed.phase, "saved"); assert.equal(writes, 1)
+    assert.deepEqual(queryClient.getQueryData(keys.imagePlan(caseId, imageId)).document.objects, [])
   } finally { queryClient.clear() }
 })
 
-test("line calibration and its first independent LINE use one existing full-plan PUT and one revision", async () => {
+test("first calibration leaves published plan containers and objects unchanged without an incidental distance", async () => {
   const source = publishedEmptyDocument(f), before = structuredClone(source)
   let writes = 0
-  const result = await save(seededCalibration, f.readyImage, { ...f.initial, document: source }, async (_path, payload) => {
+  const result = await save(command, f.readyImage, { ...f.initial, document: source }, async (_path, payload) => {
     writes++
-    assert.deepEqual(Object.keys(payload).sort(), ["base_revision", "document"])
-    assert.equal(payload.base_revision, 0)
-    assert.equal("initialDistance" in payload.document, false)
-    assert.deepEqual(payload.document.calibration, f.line)
-    const line = payload.document.objects[0]
-    assert.deepEqual(line, { ...seed, type: "LINE", start: f.line.start, end: f.line.end, visible: true, locked: false })
-    assert.equal("measurement" in line, false)
-    for (const key of Object.keys(source).filter(key => key !== "calibration" && key !== "objects")) assert.deepEqual(payload.document[key], source[key])
-    const persisted = f.persist(payload)
-    persisted.document.objects[0].measurement = { status: "CALCULATED", calibration_id: persisted.document.calibration.result.calibration_id,
-      values: { length: 26.812345 }, units: { length: "mm" } }
-    return { status: 200, data: persisted }
+    assert.deepEqual(payload.document.objects, [])
+    for (const key of Object.keys(source).filter(key => key !== "calibration")) assert.deepEqual(payload.document[key], source[key])
+    return { status: 200, data: f.persist(payload) }
   })
   assert.equal(result.status, 200); assert.equal(result.body.revision, 1); assert.equal(writes, 1)
-  assert.equal(result.body.document.objects[0].measurement.values.length, 26.812345)
+  assert.deepEqual(result.body.document.objects, [])
   assert.deepEqual(source, before)
-  assert.equal(planCommandMatches(result.body, seededCalibration), true)
 })
 
-test("calibration distance rejects forged geometry/results, invalid identity and arbitrary flags before reads", async () => {
-  for (const input of [
-    { ...seededCalibration, calibration: null }, { ...seededCalibration, distanceId: seed.id },
-    { ...command, distanceId: "invalid" }, { ...command, calibration: null, distanceId: seed.id },
-    { ...seededCalibration, initialDistance: { ...seed, id: "invalid" } },
-    { ...seededCalibration, initialDistance: { ...seed, label: "x".repeat(121) } },
-    ...["start", "measurement", "visible", "locked", "document"].map(key => ({ ...seededCalibration, initialDistance: { ...seed, [key]: {} } })),
-  ]) assert.equal((await saveImageCalibrationForBff(caseId, imageId, input, forbidden, forbidden, forbidden)).status, 400)
-})
-
-test("initial distance refuses existing lines, ID collisions, ambiguous objects and the global capacity before PUT", async () => {
-  const angle = { id: seed.id, type: "ANGLE", visible: true, locked: false, start: { x: 0, y: 0 }, vertex: { x: 0.5, y: 0.5 }, end: { x: 1, y: 1 } }
-  const documents = [
-    { ...f.initial.document, objects: [{ ...seed, type: "LINE", start: f.line.start, end: f.line.end, visible: true, locked: false }] },
-    { ...f.initial.document, objects: [angle] },
-    { ...f.initial.document, objects: [angle, { ...angle }] },
-    { ...f.initial.document, objects: Array.from({ length: 500 }, (_, i) => ({ ...angle, id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}` })) },
-  ]
-  for (const document of documents) {
-    const current = { ...f.persist({ base_revision: 0, document: { ...document, calibration: f.line } }) }
-    const result = await save({ ...seededCalibration, baseRevision: 1 }, f.readyImage, current, forbidden)
-    assert.ok(result.status === 400 || result.status === 502)
+test("calibration rejects incidental distance creation, updates, forged results and unknown fields before reads", async () => {
+  for (const input of [seededCalibration, { ...command, distanceId: seed.id }, { ...seededCalibration, distanceId: seed.id },
+    { ...command, calibration: { ...f.line, result: {} } }, { ...command, initialDistance: { ...seed, start: f.line.start } },
+    { ...command, document: f.initial.document }]) {
+    const result = await saveImageCalibrationForBff(caseId, imageId, input, forbidden, forbidden, forbidden)
+    assert.equal(result.status, 400)
     assert.equal(result.body.error.uncertain, false)
   }
 })
 
-test("combined acknowledgement requires both calibration and exact LINE, but not a derived measurement", async () => {
-  const document = applyPlanCommand(f.initial.document, seededCalibration)
-  const saved = f.persist({ base_revision: 0, document })
-  const valid = await save(seededCalibration, f.readyImage, f.initial, async () => ({ status: 200, data: saved }))
-  assert.equal(valid.status, 200)
-  for (const alter of [
-    plan => { plan.document.objects = [] },
-    plan => { plan.document.objects[0].end.x += 0.001 },
-    plan => { plan.document.objects[0].label = "Other line" },
-    plan => { plan.document.objects[0].visible = false },
-    plan => { plan.document.calibration.result = null },
-  ]) {
+test("calibration acknowledgement requires a matching valid official result and the next revision", async () => {
+  const saved = f.persist({ base_revision: 0, document: applyPlanCommand(f.initial.document, command) })
+  assert.equal((await save(command, f.readyImage, f.initial, async () => ({ status: 200, data: saved }))).status, 200)
+  for (const alter of [plan => { plan.document.calibration.result = null }, plan => { plan.document.calibration.end.x += 0.01 },
+    plan => { plan.revision = 3 }, plan => { plan.image_id = seed.id }]) {
     const wrong = structuredClone(saved); alter(wrong)
-    assert.equal(planCommandMatches(f.publicPlan(wrong), seededCalibration), false)
-    const result = await save(seededCalibration, f.readyImage, f.initial, async () => ({ status: 200, data: wrong }))
+    const result = await save(command, f.readyImage, f.initial, async () => ({ status: 200, data: wrong }))
     assert.equal(result.status, 502); assert.equal(result.body.error.uncertain, true)
   }
-})
-
-test("lost combined response checks the same seeded ID and never replays calibration or creates another LINE", async () => {
-  const queryClient = new QueryClient()
-  const saved = f.publicPlan(f.persist({ base_revision: 0, document: applyPlanCommand(f.initial.document, seededCalibration) }))
-  let writes = 0, reads = 0, current = f.publicPlan(f.persist({ base_revision: 0, document: { ...f.initial.document, calibration: f.line } }))
-  const fetchImpl = async (_url, init) => {
-    if (init.method === "PUT") { writes++; assert.deepEqual(JSON.parse(init.body), seededCalibration); throw new TypeError("synthetic lost acknowledgement") }
-    reads++; return Response.json(current)
-  }
-  try {
-    // Calibration alone at the new revision cannot acknowledge the combined intent.
-    const first = await requestCalibrationSave(queryClient, { caseId, imageId }, seededCalibration, { fetchImpl })
-    assert.equal(first.phase, "conflict"); assert.equal(first.draft.initialDistance.id, seed.id)
-    current = saved
-    // A separate original uncertain receipt is only checked, never resubmitted.
-    const secondClient = new QueryClient()
-    try {
-      let stale = true
-      const lost = await requestCalibrationSave(secondClient, { caseId, imageId }, seededCalibration, { fetchImpl: async (_url, init) => {
-        if (init.method === "PUT") { writes++; throw new TypeError("synthetic lost acknowledgement") }
-        reads++; return Response.json(stale ? f.publicPlan(f.initial) : saved)
-      } })
-      assert.equal(lost.phase, "uncertain")
-      stale = false
-      const checked = await requestCalibrationSave(secondClient, { caseId, imageId }, lost.draft, { checkOnly: true, fetchImpl: async (_url, init) => {
-        assert.equal(init.method, "GET"); reads++; return Response.json(saved)
-      } })
-      assert.equal(checked.phase, "saved"); assert.equal(checked.draft.initialDistance.id, seed.id)
-      assert.equal(writes, 2); assert.equal(reads, 3)
-    } finally { secondClient.clear() }
-  } finally { queryClient.clear() }
 })
 
 function correctionAndImplantDocument() {

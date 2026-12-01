@@ -6,11 +6,12 @@ import { hitTestLineMarker, lineMarkerScreenDistance, moveLineMarker, resizeLine
 type DistanceAdjustmentTarget = "body" | "start" | "end"
 type DistancePickLine = DistanceGeometry & { id: string }
 type DistancePick = { id: string; part: Exclude<LineHit, null>; distance: number }
-type DistanceArrow = { key: string; shiftKey: boolean; altKey: boolean }
+type DistanceArrow = { key: string; shiftKey: boolean; altKey: boolean; delta?: ImagePoint }
 
-function distanceLineHasValidSize(marker: LineMarker, action: "move" | "reshape"): boolean {
+function distanceLineHasValidSize(marker: LineMarker): boolean {
   const length = Math.hypot(marker.end.x - marker.start.x, marker.end.y - marker.start.y)
-  return Number.isFinite(length) && (action === "move" ? length > 0 : length >= 2)
+  // The LINE contract requires distinct endpoints, not an extra minimum measured in source pixels.
+  return Number.isFinite(length) && length > 0
 }
 
 function pickDistanceLine(pointer: ImagePoint, lines: readonly DistancePickLine[], selectedId: string | null, rect: ImageRect, dimensions: ImageDimensions): DistancePick | null {
@@ -31,7 +32,7 @@ function pickDistanceLine(pointer: ImagePoint, lines: readonly DistancePickLine[
 function distanceMarkerFromKeyboard(marker: LineMarker, target: DistanceAdjustmentTarget, event: DistanceArrow, dimensions: ImageDimensions, mirrored: boolean): LineMarker | null {
   if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return null
   const step = event.shiftKey ? 10 : 1
-  const delta = { x: (event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0) * (mirrored ? -1 : 1),
+  const delta = event.delta ?? { x: (event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0) * (mirrored ? -1 : 1),
     y: event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0 }
   const endpoint = target === "body" && event.altKey ? "end" : target
   const next = endpoint === "body" ? moveLineMarker(marker, { x: 0, y: 0 }, delta, dimensions.widthPx, dimensions.heightPx, 0)
@@ -39,7 +40,7 @@ function distanceMarkerFromKeyboard(marker: LineMarker, target: DistanceAdjustme
       x: Math.max(0, Math.min(dimensions.widthPx, marker[endpoint].x + delta.x)),
       y: Math.max(0, Math.min(dimensions.heightPx, marker[endpoint].y + delta.y)),
     })
-  return distanceLineHasValidSize(next, endpoint === "body" ? "move" : "reshape") ? next : null
+  return distanceLineHasValidSize(next) ? next : null
 }
 
 export { pickDistanceLine, distanceMarkerFromKeyboard, distanceLineHasValidSize }

@@ -7,7 +7,7 @@ import { imagePointToPixels, imagePointToNormalized, type ImageDimensions } from
 type Dimensions = ImageDimensions
 type Geometry = Omit<Extract<CalibrationInput, { kind: "REFERENCE_LINE" }>, "known_length_mm">
   | Omit<Extract<CalibrationInput, { kind: "REFERENCE_CIRCLE" }>, "known_diameter_mm">
-type CalibrationEditor = { baseRevision: number; kind: CalibrationMarker["kind"]; geometry: Geometry | null; reference: string; unit: "cm" | "mm" }
+type CalibrationEditor = { baseRevision: number; kind: CalibrationMarker["kind"]; geometry: Geometry | null; reference: string; unit: "cm" | "mm"; linePlacementRequired?: boolean }
 
 function calibrationGeometryIssue(image: CaseImage): "dimensions" | "anisotropy" | null {
   if (!image.widthPx || !image.heightPx) return "dimensions"
@@ -92,7 +92,7 @@ function defaultReferenceMarker(kind: CalibrationMarker["kind"], { widthPx: w, h
 }
 
 function changeEditorMarkerKind(editor: CalibrationEditor, kind: CalibrationMarker["kind"], dimensions: Dimensions): CalibrationEditor {
-  if (editor.kind === kind) return editor
+  if (editor.kind === kind) return editor.linePlacementRequired ? { ...editor, linePlacementRequired: false } : editor
   const marker = geometryToMarker(editor.geometry, dimensions)
   let geometry: Geometry | null = null
   if (marker?.kind === "line") geometry = markerToGeometry(circleFromDiameter(marker.start, marker.end), dimensions)
@@ -102,8 +102,9 @@ function changeEditorMarkerKind(editor: CalibrationEditor, kind: CalibrationMark
     // needs both endpoints in the original matrix; otherwise placement is needed.
     if ([diameter.start, diameter.end].every(point => point.x >= 0 && point.y >= 0 && point.x <= dimensions.widthPx && point.y <= dimensions.heightPx))
       geometry = markerToGeometry({ kind: "line", ...diameter }, dimensions)
+    else return { ...editor, linePlacementRequired: true }
   }
-  return { ...editor, kind, geometry }
+  return { ...editor, kind, geometry, linePlacementRequired: false }
 }
 
 export { calibrationGeometryIssue, editorFromCalibration, editorFromPlan, referenceInMillimetres, convertReferenceUnit, calibrationFromEditor,

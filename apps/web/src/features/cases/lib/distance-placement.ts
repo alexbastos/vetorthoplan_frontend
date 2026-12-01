@@ -116,6 +116,8 @@ function placeDistanceAtReference(reference: DistanceGeometry | null, dimensions
   return normalized(best)
 }
 
+// Retained for the static landing-page illustration. The clinical workspace uses
+// PaperMeasurementGeometry for crossings and does not call this fallback.
 type DistanceSegment = DistanceGeometry & { id: string }
 type PixelSegment = NonNullable<ReturnType<typeof lineInPixels>> & { id: string }
 type DistanceIntersection = {

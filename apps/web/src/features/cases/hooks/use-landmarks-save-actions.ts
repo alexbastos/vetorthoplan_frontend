@@ -6,6 +6,8 @@ import { useEffect, useRef } from "react"
 
 import { toast } from "@/lib/notifications"
 import { isLandmarksCommand, type SaveLandmarksInput } from "../schemas/image-plan-command.schema"
+import { landmarksEditorHasChanges } from "../lib/landmarks-editor"
+import { useMeasurementAutosave } from "./use-measurement-autosave"
 import type { ImageLandmarksState, LandmarksClearCommand } from "./use-image-landmarks"
 
 // The writer owns persistence and acknowledgement. Recovery checks only GET;
@@ -24,14 +26,15 @@ function useLandmarksSaveActions(landmarks: ImageLandmarksState, identity: { cas
   const current = () => mounted.current && scope.current.generation === generation && scope.current.editorGeneration === editorGeneration && scope.current.client === client
     && scope.current.caseId === identity.caseId && scope.current.imageId === identity.imageId
 
-  async function submit(checkOnly: boolean, expectedDeletion?: LandmarksClearCommand) {
+  async function submit(checkOnly: boolean, expectedDeletion?: LandmarksClearCommand, automatic = false) {
     if (!current() || pending.current) return
     const deleting = Boolean(expectedDeletion || landmarks.editor?.kind === "landmarks-clear")
     pending.current = true
     try {
-      const result = await (checkOnly ? landmarks.recovery.check() : landmarks.submit(expectedDeletion))
+      const result = await (checkOnly ? landmarks.recovery.check() : landmarks.submit(expectedDeletion, automatic))
       if (!result || !current() || result.code === "CLINICAL_CONTEXT_CHANGED") return
       if (result.phase === "saved" && isLandmarksCommand(result.edit)) {
+        if (automatic) return result
         onSaved(result.edit)
         if (!checkOnly) {
           const removed = result.edit.kind === "landmarks-clear"
@@ -48,7 +51,8 @@ function useLandmarksSaveActions(landmarks: ImageLandmarksState, identity: { cas
     } finally { pending.current = false }
   }
 
-  return { save: (expectedDeletion?: LandmarksClearCommand) => submit(false, expectedDeletion), check: () => submit(true) }
+  const autosave = useMeasurementAutosave("landmarks", landmarks, () => submit(false, undefined, true), landmarksEditorHasChanges)
+  return { ...autosave, save: (expectedDeletion?: LandmarksClearCommand) => submit(false, expectedDeletion), check: () => submit(true) }
 }
 
 export { useLandmarksSaveActions }

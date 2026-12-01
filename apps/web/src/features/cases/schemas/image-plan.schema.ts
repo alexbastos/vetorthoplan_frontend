@@ -3,6 +3,8 @@ import { z } from "zod"
 
 import { angleHasValidArms } from "../lib/angle-geometry"
 import { circleHasValidRadius } from "../lib/circle-geometry"
+import { SelectedQuadsSchema } from "../lib/line-quadrants"
+import { ViewerStateSchema } from "./image-plan-viewer-state.schema"
 
 const number = z.number().finite()
 const positive = number.positive()
@@ -29,7 +31,8 @@ const derived = z.object({ status: z.enum(["CALCULATED", "CALIBRATION_REQUIRED",
 // Match backend defaults for legacy responses that omit presentation flags.
 const presentation = { visible: z.boolean().default(true), locked: z.boolean().default(false) }
 const common = { id: z.string().uuid(), label: z.string().max(120).nullable().optional(), measurement: derived.nullable().optional(), ...presentation }
-const lineObject = z.object({ id: common.id, type: z.literal("LINE"), start: point, end: point, label: common.label }).strict()
+const lineObject = z.object({ id: common.id, type: z.literal("LINE"), start: point, end: point, label: common.label,
+  selectedQuads: SelectedQuadsSchema.optional() }).strict()
 // Editable geometry has no server-owned measurement. The read shape below
 // retains the published shape; commands also enforce the backend's nonzero rule.
 const PlanLineInputSchema = lineObject.refine(value => !samePoint(value.start, value.end), {
@@ -138,6 +141,7 @@ const tploCorrection = z.object({
 // stripping it and overwriting the stored document during a calibration-only save.
 const PlanDocumentSchema = z.object({
   schema_version: z.literal(1), calibration: calibration.nullable(), objects: z.array(objects).max(500),
+  viewer_state: ViewerStateSchema.nullable().optional(),
   viewport: viewport.optional(), image_transform: imageTransform.optional(),
   tplo: tploMetadata.nullable().optional(),
   radiographic_quality: radiographicQuality.nullable().optional(),
@@ -167,7 +171,8 @@ function isEmptyPlanDocument(document: z.infer<typeof PlanDocumentSchema>): bool
     quality.stifle_and_tarsus_included, quality.tibial_axis_centered, quality.tibial_plateau_visible].every(value => value === "NOT_ASSESSED")
   const emptyPresentation = (!document.viewport || document.viewport.zoom === 1 && document.viewport.pan_x === 0 && document.viewport.pan_y === 0)
     && (!document.image_transform || document.image_transform.crop == null && document.image_transform.rotation_degrees === 0)
-  return emptyPresentation && [document.calibration, document.tplo, document.tplo_landmarks, document.tplo_measurement, document.tplo_correction, document.clinical_validation].every(value => value == null)
+  return emptyPresentation && document.viewer_state == null
+    && [document.calibration, document.tplo, document.tplo_landmarks, document.tplo_measurement, document.tplo_correction, document.clinical_validation].every(value => value == null)
     && document.objects.length === 0 && emptyQuality && (document.additional_measurements?.length ?? 0) === 0
     && Object.keys(document.additional_measurements_input?.landmarks ?? {}).length === 0
     && Object.keys(document.additional_measurements_input?.reference_values ?? {}).length === 0

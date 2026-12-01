@@ -4,6 +4,7 @@ import { registerHooks } from "node:module"
 import test, { after, afterEach } from "node:test"
 import ts from "typescript"
 import { JSDOM } from "jsdom"
+import { installViewerPaperRuntime } from "./helpers/viewer-paper-runtime.mjs"
 import { imagePlanFixture } from "./fixtures/image-plan.mjs"
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost:3000" })
@@ -12,6 +13,8 @@ for (const name of ["window", "document", "navigator", "HTMLElement", "Element",
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 globalThis.requestAnimationFrame = callback => setTimeout(callback, 0)
 globalThis.cancelAnimationFrame = clearTimeout
+dom.window.requestAnimationFrame = globalThis.requestAnimationFrame
+dom.window.cancelAnimationFrame = globalThis.cancelAnimationFrame
 const resizeObservers = new Set()
 globalThis.ResizeObserver = class {
   constructor(callback) { this.callback = callback; resizeObservers.add(this) }
@@ -25,6 +28,7 @@ dom.window.HTMLElement.prototype.hasPointerCapture = function () { return false 
 dom.window.HTMLElement.prototype.scrollIntoView = function () {}
 
 registerHooks({ resolve(specifier, context, nextResolve) {
+  if (specifier === "paper/dist/paper-core" || specifier === "next/image") return nextResolve(`${specifier}.js`, context)
   if (specifier.endsWith(".module.css")) return nextResolve(specifier, context)
   if (specifier.startsWith("@/")) {
     const path = new URL(`../src/${specifier.slice(2)}`, import.meta.url)
@@ -45,19 +49,23 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   return nextLoad(url, context)
 } })
 
+const { PaperMarkerScene } = await import("../src/features/cases/lib/paper-marker-scene.ts")
+const { layoutDistanceOverlay } = await import("../src/features/cases/lib/distance-overlay-layout.ts")
+const runtime = installViewerPaperRuntime(dom.window, PaperMarkerScene)
 const React = await import("react")
 const { render, renderHook, fireEvent, waitFor, cleanup, act, within } = await import("@testing-library/react")
-const { QueryClient, QueryClientProvider, focusManager } = await import("@tanstack/react-query")
+const { QueryClient, QueryClientProvider, QueryObserver, focusManager } = await import("@tanstack/react-query")
 const { NextIntlClientProvider } = await import("next-intl")
 const { UnsavedChangesGuard, useUnsavedChangesGuard } = await import("../src/components/shared/app-shell/unsaved-changes-guard.tsx")
 const { CaseImageWorkspace } = await import("../src/features/cases/components/case-image-workspace.tsx")
+const { CalibrationReferenceSize } = await import("../src/features/cases/components/calibration-reference-size.tsx")
+const { convertReferenceUnit, referenceInMillimetres } = await import("../src/features/cases/lib/calibration-editor.ts")
 const { CaseImageViewer } = await import("../src/features/cases/components/case-image-viewer.tsx")
 const { CaseImageToolsPanel } = await import("../src/features/cases/components/case-image-tools-panel.tsx")
 const { CaseImageDistanceValues } = await import("../src/features/cases/components/case-image-distance-values.tsx")
 const { CaseImageDistanceToolbar } = await import("../src/features/cases/components/case-image-distance-toolbar.tsx")
 const { CaseImageDistanceActions } = await import("../src/features/cases/components/case-image-distance-actions.tsx")
 const { CaseImageAngleValueControl } = await import("../src/features/cases/components/case-image-angle-value-control.tsx")
-const { DistanceOverlay } = await import("../src/features/cases/components/distance-overlay.tsx")
 const { selectSavedDistances } = await import("../src/features/cases/lib/distance-result.ts")
 const { CaseImageDeleteAction } = await import("../src/features/cases/components/case-image-delete-action.tsx")
 const { useImageCalibration } = await import("../src/features/cases/hooks/use-image-calibration.ts")
@@ -76,14 +84,16 @@ const originalToasts = { success: toast.success, error: toast.error, info: toast
 const messages = { cases: JSON.parse(readFileSync(new URL("../src/i18n/messages/pt-BR/cases.json", import.meta.url), "utf8")),
   common: JSON.parse(readFileSync(new URL("../src/i18n/messages/pt-BR/common.json", import.meta.url), "utf8")) }
 const h = React.createElement
+const ready = view => runtime.ready(view, { waitFor, act, assert })
+const frame = () => act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)) })
 const f = imagePlanFixture()
 const initial = f.publicPlan(f.initial)
 const image = { id: f.identity.imageId, caseId: f.caseId, status: "READY", kind: "PNG", widthPx: 2000, heightPx: 1000,
   previewAvailable: true, previewWidthPx: 1600, previewHeightPx: 800, pixelSpacingMm: null, imagerPixelSpacingMm: null,
   originalFilename: "reference.png", displayName: null }
 const clients = new Set(), originalFetch = globalThis.fetch
-afterEach(() => { cleanup(); for (const client of clients) client.clear(); clients.clear(); globalThis.fetch = originalFetch; Object.assign(toast, originalToasts) })
-after(() => dom.window.close())
+afterEach(() => { cleanup(); runtime.setMode("ready"); for (const client of clients) client.clear(); clients.clear(); globalThis.fetch = originalFetch; Object.assign(toast, originalToasts) })
+after(() => { runtime.restore(); dom.window.close() })
 function client() { const value = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } }); clients.add(value); return value }
 function wrapper(queryClient) { return ({ children }) => h(QueryClientProvider, { client: queryClient }, children) }
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes }); return { promise, resolve } }
@@ -108,10 +118,7 @@ function backend(dimensions = image) {
         ? Math.hypot((calibration.end.x - calibration.start.x) * dimensions.widthPx, (calibration.end.y - calibration.start.y) * dimensions.heightPx)
         : 2 * Math.hypot((calibration.edge.x - calibration.center.x) * dimensions.widthPx, (calibration.edge.y - calibration.center.y) * dimensions.heightPx)
       const document = applyPlanCommand(persisted.document, input)
-      if (input.initialDistance || input.distanceId) {
-        const line = document.objects.find(object => object.id === (input.initialDistance?.id ?? input.distanceId))
-        line.measurement = { status: "CALCULATED", calibration_id: "b".repeat(64), values: { length: calibration.known_length_mm ?? calibration.known_diameter_mm }, units: { length: "mm" } }
-      }
+
       persisted = { ...persisted, revision: input.baseRevision + 1, updatedAt: "2026-10-26T15:00:00Z", document: { ...document,
         calibration: { ...calibration, result: { calibration_id: "b".repeat(64), reference_length_px: length, mm_per_pixel: (calibration.known_length_mm ?? calibration.known_diameter_mm) / length } } } }
       return Response.json(persisted)
@@ -157,10 +164,15 @@ async function acknowledgeRecalibration(view) {
 async function openCalibration(view, { confirmRecalibration = true } = {}) {
   await waitFor(() => assert.ok(view.queryByRole("img")))
   fireEvent.load(view.getByRole("img"))
+  await waitFor(() => assert.equal(view.getByRole("button", { name: messages.cases.workspace.image.title, exact: true }).disabled, false))
   fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.image.title, exact: true }))
-  const action = view.queryByRole("button", { name: messages.cases.workspace.image.calibrate, exact: true })
-    ?? view.queryByRole("button", { name: messages.cases.workspace.image.recalibrate, exact: true })
-  if (action && !action.disabled) fireEvent.click(action)
+  let action
+  await waitFor(() => {
+    action = view.queryByRole("button", { name: messages.cases.workspace.image.calibrate, exact: true })
+      ?? view.queryByRole("button", { name: messages.cases.workspace.image.recalibrate, exact: true })
+    assert.ok(action && !action.disabled)
+  })
+  fireEvent.click(action)
   if (confirmRecalibration) await acknowledgeRecalibration(view)
 }
 
@@ -174,6 +186,185 @@ async function editingWorkspace(view) {
 
 const imageCopy = messages.cases.workspace.image
 const toolsCopy = messages.cases.workspace.tools
+
+test("custom circle diameter converts 2.55 cm and 25.5 mm exactly and the five millimetre ruler never rewrites custom precision", async () => {
+  let current
+  function Size() {
+    const [editor, setEditor] = React.useState({ baseRevision: 0, kind: "circle", geometry: null, reference: "2,55", unit: "cm" })
+    current = editor
+    return h(CalibrationReferenceSize, { disabled: false, editor,
+      onReferenceChange: reference => setEditor(value => ({ ...value, reference })),
+      onUnitChange: unit => setEditor(value => ({ ...value, unit, reference: convertReferenceUnit(value.reference, value.unit, unit) })) })
+  }
+  const view = render(h(NextIntlClientProvider, { locale: "pt-BR", messages }, h(Size)))
+  assert.equal(view.getByRole("textbox", { name: "Diâmetro real" }).value, "2,55")
+  assert.equal(view.getByRole("slider", { name: "Diâmetro real" }).value, "2.5")
+  assert.equal(referenceInMillimetres(current.reference, current.unit), 25.5)
+  await chooseUnit(view, "mm")
+  assert.equal(view.getByRole("textbox", { name: "Diâmetro real" }).value, "25.5")
+  fireEvent.change(view.getByRole("textbox", { name: "Diâmetro real" }), { target: { value: "25,5123456789012" } })
+  const expected = referenceInMillimetres(current.reference, current.unit)
+  fireEvent.click(view.getByRole("button", { name: "Outro valor" }))
+  assert.equal(view.queryByRole("textbox"), null)
+  assert.equal(referenceInMillimetres(current.reference, current.unit), expected)
+  fireEvent.click(view.getByRole("button", { name: "Outro valor" }))
+  await chooseUnit(view, "cm")
+  assert.equal(referenceInMillimetres(current.reference, current.unit), expected)
+  await chooseUnit(view, "mm")
+  assert.equal(view.getByRole("textbox", { name: "Diâmetro real" }).value, String(expected))
+  assert.equal(view.getByRole("slider", { name: "Diâmetro real" }).value, "2.5")
+  assert.equal(referenceInMillimetres(current.reference, current.unit), expected)
+})
+
+test("calibration completion fits only after its valid acknowledgement and leaves an untouched distance draft without another write", async () => {
+  const server = backend(), queryClient = client(), entered = deferred(), gate = deferred()
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === "PUT") { entered.resolve(); await gate.promise }
+    return server.fetch(url, init)
+  }
+  const view = render(h(Workspace, { queryClient }))
+  await ready(view); await openCalibration(view)
+  fireEvent.click(await view.findByRole("button", { name: messages.cases.workspace.calibration.circle, exact: true }))
+  fireEvent.change(await referenceInput(view, "Diâmetro real"), { target: { value: "25,5" } })
+  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.remote.place }))
+  const draftKey = keys.imageCalibrationDraft(image.caseId, image.id)
+  const geometry = structuredClone(queryClient.getQueryData(draftKey).geometry)
+  const dial = view.getByRole("slider", { name: messages.cases.workspace.viewer.rotate })
+  fireEvent.keyDown(dial, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" })
+  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.viewer.zoomIn })); await frame()
+  const surface = view.container.querySelector("[data-calibration-viewport]"), canvas = surface.querySelector("canvas")
+  const scope = runtime.getScope(canvas), before = runtime.matrix(view)
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "Salvar calibração" }))
+    await entered.promise
+  })
+  await frame()
+  assert.equal(runtime.matrix(view), before)
+  assert.deepEqual(queryClient.getQueryData(draftKey).geometry, geometry)
+  assert.equal(scope.project.getItem({ name: "active-marker" }).visible, true)
+  await act(async () => gate.resolve())
+  await waitFor(() => assert.equal(view.getByRole("button", { name: toolsCopy.title, exact: true }).getAttribute("aria-pressed"), "true"))
+  await frame()
+  assert.equal(surface.querySelector("canvas"), canvas)
+  assert.equal(scope.project.getItem({ name: "calibration-circle" }).visible, false)
+  assert.equal(queryClient.getQueryData(draftKey), null)
+  assert.deepEqual(server.persisted.document.objects, [])
+  const distanceDraft = queryClient.getQueryData(keys.imageDistanceDraft(image.caseId, image.id))
+  assert.equal(distanceDraft.kind, "distance-create")
+  assert.equal(distanceDraft.untouched, true)
+  const center = scope.view.viewToProject({ x: 500, y: 350 })
+  assert.ok(Math.abs(center.x - 1000) < 1e-8 && Math.abs(center.y - 500) < 1e-8)
+  assert.ok(Math.abs(scope.view.matrix.rotation - 1) < 1e-8)
+  assert.notEqual(runtime.matrix(view), before)
+  const fitted = runtime.matrix(view)
+  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.viewer.zoomIn })); await frame()
+  const afterZoom = runtime.matrix(view)
+  assert.notEqual(afterZoom, fitted)
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)) })
+  assert.equal(runtime.matrix(view), afterZoom)
+  assert.equal(server.calls.filter(call => call.method === "PUT").length, 1)
+  assert.equal(server.calls.filter(call => call.method === "PATCH").length, 0)
+  assert.deepEqual(server.persisted.document.objects, [])
+})
+
+test("a calibration acknowledgement from an older panel entry cannot fit the camera or reopen Tools", async () => {
+  const server = backend(), queryClient = client(), entered = deferred(), gate = deferred()
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === "PUT") { entered.resolve(); await gate.promise }
+    return server.fetch(url, init)
+  }
+  const view = render(h(Workspace, { queryClient }))
+  await openCalibration(view)
+  fireEvent.change(await referenceInput(view, "Comprimento real"), { target: { value: "25,5" } })
+  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.remote.place }))
+  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.viewer.zoomIn })); await frame()
+  const before = runtime.matrix(view)
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: "Salvar calibração" }))
+    await entered.promise
+  })
+  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.sidebar.title, exact: true }))
+  await act(async () => gate.resolve())
+  await waitFor(() => assert.equal(queryClient.getQueryData(keys.imagePlanSave(image.caseId, image.id)).phase, "saved"))
+  await frame()
+  assert.equal(view.getByRole("button", { name: messages.cases.workspace.sidebar.title, exact: true }).getAttribute("aria-pressed"), "true")
+  assert.equal(runtime.matrix(view), before)
+  assert.equal(queryClient.getQueryData(keys.imageDistanceDraft(image.caseId, image.id)) ?? null, null)
+  assert.deepEqual(server.persisted.document.objects, [])
+  assert.equal(server.calls.filter(call => call.method === "PUT").length, 1)
+  assert.equal(server.calls.filter(call => call.method === "PATCH").length, 0)
+})
+
+test("calibration confirmation waits for the active pointer or keyboard preview to finish before capturing its geometry", async () => {
+  for (const input of ["pointer", "keyboard"]) {
+    const server = backend(), queryClient = client()
+    globalThis.fetch = server.fetch
+    const view = render(h(Workspace, { queryClient }))
+    await editingWorkspace(view); await ready(view)
+    const surface = view.container.querySelector("[data-calibration-viewport]")
+    const scope = runtime.getScope(surface.querySelector("canvas")), start = scope.view.projectToView({ x: 1000, y: 500 })
+    const button = view.getByRole("button", { name: messages.cases.workspace.calibration.remote.save })
+    const draftKey = keys.imageCalibrationDraft(image.caseId, image.id), before = structuredClone(queryClient.getQueryData(draftKey).geometry)
+    if (input === "pointer") {
+      fireEvent.pointerDown(surface, { button: 0, clientX: start.x, clientY: start.y })
+      fireEvent.pointerMove(surface, { clientX: start.x + 20, clientY: start.y + 10 })
+    } else fireEvent.keyDown(surface, { key: "ArrowRight" })
+    await frame()
+    assert.deepEqual(queryClient.getQueryData(draftKey).geometry, before)
+    assert.equal(button.disabled, true, `${input} preview must block calibration confirmation`)
+    fireEvent.click(button)
+    await frame()
+    assert.equal(server.calls.filter(call => call.method === "PUT").length, 0)
+    if (input === "pointer") fireEvent.pointerUp(surface, { clientX: start.x + 20, clientY: start.y + 10 })
+    else fireEvent.keyUp(window, { key: "ArrowRight" })
+    await waitFor(() => assert.equal(button.disabled, false))
+    const geometry = structuredClone(queryClient.getQueryData(draftKey).geometry)
+    assert.notDeepEqual(geometry, before)
+    fireEvent.click(button)
+    await waitFor(() => assert.equal(server.calls.filter(call => call.method === "PUT").length, 1))
+    const sent = server.calls.find(call => call.method === "PUT").body.calibration
+    assert.deepEqual({ kind: sent.kind, start: sent.start, end: sent.end }, geometry)
+    await waitFor(() => assert.equal(queryClient.getQueryData(keys.imagePlanSave(image.caseId, image.id)).phase, "saved"))
+    view.unmount()
+  }
+})
+
+test("a calibration read retry from an older QueryClient cannot open the editor in a replacement session", async () => {
+  const server = backend(), first = client(), replacement = client(), entered = deferred(), gate = deferred()
+  let reads = 0
+  globalThis.fetch = async (url, init) => {
+    if (url.endsWith("/plan") && init?.method !== "PUT" && init?.method !== "PATCH") {
+      reads++
+      if (reads === 1) return Response.json({ error: { code: "SERVICE_UNAVAILABLE" } }, { status: 503 })
+      if (reads === 2) { entered.resolve(); await gate.promise; return Response.json(initial) }
+    }
+    return server.fetch(url, init)
+  }
+  const view = render(h(Workspace, { queryClient: first }))
+  await openImageOptions(view)
+  await waitFor(() => assert.equal(first.getQueryState(keys.imagePlan(image.caseId, image.id)).status, "error"))
+  const observer = new QueryObserver(first, { queryKey: keys.imagePlan(image.caseId, image.id), enabled: false })
+  const release = observer.subscribe(() => {})
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: imageCopy.calibrate, exact: true }))
+    await entered.promise
+  })
+  view.rerender(h(Workspace, { queryClient: replacement }))
+  await waitFor(() => assert.ok(view.queryByRole("button", { name: imageCopy.calibrate, exact: true })))
+  await ready(view)
+  await act(async () => gate.resolve())
+  await waitFor(() => assert.equal(first.getQueryState(keys.imagePlan(image.caseId, image.id)).fetchStatus, "idle"))
+  assert.equal(first.getQueryState(keys.imagePlan(image.caseId, image.id)).status, "success")
+  release()
+  await frame()
+  assert.ok(view.getByRole("heading", { name: imageCopy.title, exact: true }))
+  assert.ok(view.getByRole("button", { name: imageCopy.calibrate, exact: true }))
+  assert.equal(view.queryByRole("slider", { name: messages.cases.workspace.calibration.remote.length }), null)
+  assert.equal(view.queryByRole("dialog"), null)
+  assert.equal(replacement.getQueryData(keys.imageCalibrationDraft(image.caseId, image.id)) ?? null, null)
+  assert.equal(server.calls.filter(call => call.method !== "GET").length, 0)
+})
+
 async function openToolsMeasurements(view) {
   if (view.queryByRole("heading", { name: toolsCopy.measurements, exact: true })) {
     await view.findByRole("region", { name: toolsCopy.measurements, exact: true })
@@ -194,6 +385,7 @@ async function openImageOptions(view) {
   // cached element that React will replace after the metadata promise settles.
   await act(async () => {})
   fireEvent.load(view.getByRole("img"))
+  await waitFor(() => assert.equal(view.getByRole("button", { name: imageCopy.title, exact: true }).disabled, false))
   fireEvent.click(view.getByRole("button", { name: imageCopy.title, exact: true }))
   await view.findByRole("slider", { name: imageCopy.brightness })
 }
@@ -268,8 +460,9 @@ test("calibrated Image opens its summary, hides the reference, and explicit reca
   assert.ok(view.getByRole("button", { name: imageCopy.recalibrate }))
   assert.match(view.getByLabelText(messages.cases.workspace.calibration.savedScale).textContent, /mm\/px/)
   assert.equal(view.queryByRole("button", { name: "Atualizar calibração" }), null)
-  const svg = view.container.querySelector("[data-calibration-viewport] svg")
-  assert.equal(svg.children.length, 0)
+  await ready(view)
+  const marker = runtime.item(view, "active-marker")
+  assert.equal(marker.visible, false)
   assert.equal(view.queryByRole("switch", { name: "Mostrar referência" }), null)
   assert.equal(view.queryByText("Referência da calibração"), null)
   fireEvent.click(view.getByRole("button", { name: imageCopy.recalibrate }))
@@ -282,8 +475,12 @@ test("calibrated Image opens its summary, hides the reference, and explicit reca
   assert.ok(view.getByRole("button", { name: imageCopy.recalibrate }))
   assert.equal(queryClient.getQueryData(keys.imageCalibrationDraft(image.caseId, image.id)), null)
   assert.deepEqual(server.persisted, persisted)
-  assert.equal(svg.children.length, 0)
+  assert.equal(marker.visible, false)
   assert.equal(server.calls.some(call => call.method === "PUT"), false)
+  await openCalibration(view)
+  assert.equal((await referenceInput(view, "Diâmetro real")).value, String(f.circle.known_diameter_mm))
+  assert.equal(runtime.item(view, "calibration-circle").position.x, f.circle.center.x * image.widthPx)
+  assert.deepEqual(server.persisted, persisted)
 })
 
 test("line calibration opens Tools only after acknowledgement and preserves image adjustments when returning to Image", async () => {
@@ -557,8 +754,8 @@ test("saving calibration preserves backend quality and eligibility without askin
   assert.deepEqual(server.persisted.document.radiographic_quality, internalQuality)
   assert.deepEqual(server.persisted.document.tplo, internalTplo)
   const input = server.calls.find(call => call.method === "PUT").body
-  assert.deepEqual(Object.keys(input), ["baseRevision", "calibration", "initialDistance"])
-  assert.deepEqual(Object.keys(input.initialDistance), ["id", "label"])
+  assert.deepEqual(Object.keys(input).sort(), ["baseRevision", "calibration"])
+  assert.deepEqual(server.persisted.document.objects, [])
   assert.equal(server.calls.some(call => call.method === "PATCH"), false)
   assert.equal(view.queryByRole("button", { name: qualityCopy.title, exact: true }), null)
 })
@@ -1139,7 +1336,7 @@ test("zoom, pan and viewport resizing preserve original-matrix geometry and scal
       act(() => { for (const observer of resizeObservers) observer.resize(320, 568) })
       assert.ok(Math.abs(parseFloat(raster.style.width) / parseFloat(raster.style.height) - matrix.widthPx / matrix.heightPx) < 1e-12)
       assert.deepEqual(queryClient.getQueryData(keys.imageCalibrationDraft(image.caseId, image.id)), expected)
-      fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.viewer.fit }))
+      fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.viewer.reload }))
       assert.ok(raster.style.transform.includes("translate(0px, 0px) scale(1)"))
       fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.remote.save }))
       await savedImageOptions(view)
@@ -1863,9 +2060,10 @@ test("a circle saves its center and edge using the actual diameter and reopens a
 
 test("a different image never inherits the previous image's draft or original dimensions", async () => {
   const server = backend(), queryClient = client()
-  const other = { ...image, id: "00000000-0000-4000-8000-000000000999", widthPx: 1000, heightPx: 2000 }
+  const other = { ...image, id: "00000000-0000-4000-8000-000000000999", widthPx: 1000, heightPx: 2000, previewWidthPx: 800, previewHeightPx: 1600 }
+  const otherServer = backend(other)
   globalThis.fetch = async (url, init) => url.includes(other.id) && url.endsWith("/plan")
-    ? Response.json({ ...initial, imageId: other.id }) : server.fetch(url, init)
+    ? Response.json({ ...initial, imageId: other.id }) : url.includes(other.id) ? otherServer.fetch(url, init) : server.fetch(url, init)
   const view = render(h(Workspace, { queryClient }))
   await waitFor(() => assert.ok(view.queryByRole("img")))
   fireEvent.load(view.getByRole("img"))
@@ -1983,22 +2181,32 @@ test("a partially visible saved circle can be moved, resized by keyboard and sav
   await openCalibration(view)
   await view.findByRole("slider", { name: "Diâmetro real" })
   const viewport = view.container.querySelector("[data-calibration-viewport]")
-  view.getByRole("img").parentElement.getBoundingClientRect = () => ({ left: 100, top: 50, width: 1000, height: 500, right: 1100, bottom: 550 })
-  fireEvent.pointerDown(viewport, { button: 0, clientX: 120, clientY: 300 })
-  fireEvent.pointerUp(viewport, { clientX: 121, clientY: 299 })
-  assert.equal(viewport.querySelector("svg circle").getAttribute("cx"), "42")
-  fireEvent.keyDown(viewport, { key: "ArrowRight", altKey: true })
-  fireEvent.click(view.getByRole("button", { name: "Atualizar calibração" }))
+  await ready(view)
+  const scope = runtime.getScope(viewport.querySelector("canvas"))
+  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.line, exact: true }))
+  assert.ok(view.getByText(messages.cases.workspace.calibration.remote.linePlacementRequired))
+  assert.equal(queryClient.getQueryData(keys.imageCalibrationDraft(image.caseId, image.id)).kind, "circle")
+  assert.ok(Math.abs(runtime.item(view, "calibration-circle").radius - 100) < 1e-9)
+  const from = scope.view.projectToView({ x: 40, y: 500 }), to = scope.view.projectToView({ x: 41, y: 499 })
+  fireEvent.pointerDown(viewport, { button: 0, clientX: from.x, clientY: from.y })
+  fireEvent.pointerUp(viewport, { clientX: to.x, clientY: to.y })
+  assert.ok(Math.abs(runtime.item(view, "calibration-circle").position.x - 41) < 1e-9)
+  assert.ok(Math.abs(runtime.item(view, "calibration-circle").radius - 100) < 1e-9)
+  assert.equal(view.queryByText(messages.cases.workspace.calibration.remote.linePlacementRequired), null)
+  const opposite = runtime.item(view, "start").position.clone()
+  fireEvent.keyDown(viewport, { key: "ArrowRight", altKey: true }); fireEvent.keyUp(window, { key: "ArrowRight" })
+  assert.ok(runtime.item(view, "start").position.getDistance(opposite) < 1e-9)
+  const draft = queryClient.getQueryData(keys.imageCalibrationDraft(image.caseId, image.id)).geometry
+  assert.ok(draft.center.x > 41 / 2000)
+  assert.ok(Math.abs(draft.center.y - 0.499) < 1e-12)
+  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.update }))
   await waitFor(() => assert.equal(server.calls.filter(call => call.method === "PUT").length, 1))
   const sent = server.calls.find(call => call.method === "PUT").body.calibration
-  assert.equal(sent.center.x, 0.021)
-  assert.equal(sent.center.y, 0.498)
-  assert.ok(Math.abs(sent.edge.x - 0.0715) < 1e-12)
-  assert.equal(sent.edge.y, 0.498)
+  assert.deepEqual({ kind: sent.kind, center: sent.center, edge: sent.edge }, draft)
   assert.equal(sent.known_diameter_mm, 20)
   await waitFor(() => assert.equal(view.getByRole("button", { name: toolsCopy.title, exact: true }).getAttribute("aria-pressed"), "true"))
   assert.equal(server.persisted.document.objects.length, 0)
-  assert.ok(!view.container.querySelector("[data-calibration-circle]"))
+  assert.equal(runtime.item(view, "calibration-circle").visible, false)
 })
 
 test("losing pointer capture cancels an unfinished reference instead of committing it on a late release", async () => {
@@ -2208,25 +2416,32 @@ function viewerRect(view) {
   return { viewport, image }
 }
 
-test("viewer editor seam routes local distance geometry through original pixels and mirrors keyboard movement", () => {
-  const geometry = { start: { x: 0.2, y: 0.2 }, end: { x: 0.6, y: 0.6 } }
-  const changes = [], tools = []
-  const editor = { kind: "distance", id: "line-a", editable: true, tool: "mark", geometry,
+test("viewer editor seam routes local distance geometry through the scene and mirrors keyboard movement", async () => {
+  const geometry = { start: { x: 0.2, y: 0.2 }, end: { x: 0.6, y: 0.6 } }, changes = [], tools = []
+  const editor = { kind: "distance", id: "line-a", intent: "update", editable: true, tool: "mark", geometry,
     onGeometryChange: value => changes.push(value), onToolChange: value => tools.push(value) }
-  const overlay = h("line", { "data-saved-overlay": true, x1: 0, y1: 0, x2: 1000, y2: 500 })
-  const view = render(editorViewer({ editor, renderOverlay: () => overlay }))
-  const { viewport, image } = viewerRect(view)
-  assert.equal(image.querySelector("svg").getAttribute("viewBox"), "0 0 1000 500")
-  assert.ok(view.container.querySelector("[data-saved-overlay]"))
-  viewerPointer(viewport, "pointerdown", 150, 125)
-  viewerPointer(viewport, "pointermove", 350, 225)
+  const data = { distances: selectSavedDistances(savedDistancesPlan()), selectedId: null, intersections: [], emphasizeActive: false }
+  const view = render(editorViewer({ editor, distanceOverlay: data }))
+  await ready(view)
+  const viewport = view.container.querySelector("[data-calibration-viewport]"), scope = runtime.getScope(viewport.querySelector("canvas"))
+  assert.equal(viewport.querySelectorAll("img, svg").length, 0)
+  assert.equal(runtime.item(view, "saved-distances").children.length, 2)
+  const at = scope.view.projectToView({ x: 400, y: 200 })
+  viewerPointer(viewport, "pointerdown", at.x, at.y)
+  viewerPointer(viewport, "pointermove", at.x + 19.04, at.y + 9.52)
   assert.equal(changes.length, 0)
-  viewerPointer(viewport, "pointerup", 350, 225)
-  assert.deepEqual(changes, [{ start: { x: 0.1, y: 0.1 }, end: { x: 0.5, y: 0.5 } }])
-  view.rerender(editorViewer({ editor, renderOverlay: () => overlay, mirrored: true }))
+  viewerPointer(viewport, "pointerup", at.x + 19.04, at.y + 9.52)
+  assert.equal(changes.length, 1)
+  assert.ok(Math.abs(changes[0].start.x - 0.22) < 1e-10)
+  assert.ok(Math.abs(changes[0].start.y - 0.22) < 1e-10)
+  view.rerender(editorViewer({ editor, distanceOverlay: data, mirrored: true }))
+  await ready(view)
   fireEvent.keyDown(viewport, { key: "ArrowRight", shiftKey: true })
-  assert.deepEqual(changes[1], { start: { x: 0.19, y: 0.2 }, end: { x: 0.59, y: 0.6 } })
-  assert.ok(image.style.transform.includes("scaleX(-1)"))
+  fireEvent.keyUp(viewport, { key: "ArrowRight" })
+  assert.equal(changes.length, 2)
+  assert.ok(Math.abs(changes[1].start.x - 0.19) < 1e-10)
+  assert.ok(Math.abs(changes[1].end.x - 0.59) < 1e-10)
+  assert.ok(scope.view.matrix.a < 0)
   assert.equal(tools.length, 0)
 })
 
@@ -2262,24 +2477,30 @@ test("viewer editor seam cancels capture on target or mode changes and Escape wi
   assert.equal(captures.size, 0)
 })
 
-test("viewer editor seam keeps passive overlays, pan, zoom, fit and fullscreen without an active editor", async () => {
+test("viewer editor seam keeps typed passive graphics, pan, zoom, reload and fullscreen without an active editor", async () => {
   const viewer = messages.cases.workspace.viewer
-  let overlayView
-  const view = render(editorViewer({ editor: { kind: "none" }, renderOverlay: value => {
-    overlayView = value
-    return h("line", { "data-saved-overlay": true, x1: 0, y1: 0, x2: 1000, y2: 500 })
-  } }))
-  const { viewport, image } = viewerRect(view)
+  const data = { distances: selectSavedDistances(savedDistancesPlan()), selectedId: null, intersections: [], emphasizeActive: false }
+  const view = render(editorViewer({ editor: { kind: "none" }, distanceOverlay: data }))
+  await ready(view)
+  const viewport = view.container.querySelector("[data-calibration-viewport]"), scope = runtime.getScope(viewport.querySelector("canvas"))
   assert.equal(view.queryByRole("button", { name: viewer.mark }), null)
+  const initialScale = scope.view.matrix.a
   fireEvent.click(view.getByRole("button", { name: viewer.zoomIn }))
-  viewerPointer(viewport, "pointerdown", 300, 200)
-  viewerPointer(viewport, "pointermove", 340, 220)
-  viewerPointer(viewport, "pointerup", 340, 220)
-  assert.ok(image.style.transform.includes("translate(40px, 20px) scale(1.25)"))
-  assert.ok(view.container.querySelector("[data-saved-overlay]"))
-  assert.deepEqual(overlayView, { widthPx: 1000, heightPx: 500, scale: 0.952 * 1.25, mirrored: false, activeGesture: false })
-  fireEvent.click(view.getByRole("button", { name: viewer.fit }))
-  assert.ok(image.style.transform.includes("translate(0px, 0px) scale(1)"))
+  await frame()
+  assert.ok(scope.view.matrix.a > initialScale)
+  const before = scope.view.matrix.tx
+  viewerPointer(viewport, "pointerdown", 900, 600)
+  viewerPointer(viewport, "pointermove", 906, 600)
+  viewerPointer(viewport, "pointermove", 926, 610)
+  viewerPointer(viewport, "pointerup", 926, 610)
+  await frame()
+  assert.ok(Math.abs(scope.view.matrix.tx - before - 20) < 1e-8)
+  assert.equal(runtime.item(view, "saved-distances").children.length, 2)
+  assert.equal(viewport.querySelectorAll("img, svg").length, 0)
+  fireEvent.click(view.getByRole("button", { name: viewer.reload }))
+  await ready(view); await frame()
+  assert.equal(scope.projects.length, 0)
+  assert.equal(runtime.getScope(viewport.querySelector("canvas")).view.matrix.a, initialScale)
   const section = viewport.closest("section")
   const descriptor = Object.getOwnPropertyDescriptor(document, "fullscreenElement")
   const originalExit = document.exitFullscreen
@@ -2489,7 +2710,7 @@ test("saved distances keep original-matrix geometry, fixed visual size and reada
   assert.equal(server.calls.some(call => call.method !== "GET"), false)
 })
 
-test("distance labels follow the line with readable mirrored angles, cyan marks and no outlines", () => {
+test("distance labels follow the line with readable mirrored angles, cyan marks and no outlines", async () => {
   const cases = [
     { start: { x: 0.25, y: 0.5 }, end: { x: 0.75, y: 0.5 }, angle: 0 },
     { start: { x: 0.5, y: 0.25 }, end: { x: 0.5, y: 0.75 }, angle: -90 },
@@ -2501,31 +2722,31 @@ test("distance labels follow the line with readable mirrored angles, cyan marks 
     { start: { x: 0.25, y: 0 }, end: { x: 0.75, y: 0 }, angle: 0, offset: [18, 18] },
     { start: { x: 0.25, y: 1 }, end: { x: 0.75, y: 1 }, angle: 0, offset: [-10, -10] },
   ]
-  const view = render(h("div"))
   for (const item of cases) for (const mirrored of [false, true]) for (const reversed of [false, true]) {
     const plan = savedDistancesPlan(), line = plan.document.objects[0]
     line.start = reversed ? item.end : item.start; line.end = reversed ? item.start : item.end
-    const dimensions = { widthPx: 2000, heightPx: 1000, scale: 0.5, mirrored }
-    view.rerender(h(NextIntlClientProvider, { locale: "pt-BR", timeZone: "UTC", messages }, h("svg", null,
-      h(DistanceOverlay, { distances: selectSavedDistances(plan).slice(0, 1), selectedId: line.id, view: dimensions }))))
-    const group = view.container.querySelector("[data-distance-id]"), segment = group.querySelector("line"), label = group.querySelector("text")
-    const transform = label.parentElement.getAttribute("transform"), angle = Number(transform.match(/rotate\(([^)]+)\)/)[1])
-    const expected = mirrored && item.angle !== -90 ? -item.angle : item.angle
-    assert.ok(Math.abs(angle - expected) < 1e-10, `${angle} != ${expected}`)
-    assert.ok(transform.includes(`scale(${mirrored ? -1 : 1} 1)`))
-    assert.equal(group.querySelectorAll("line").length, 1)
-    assert.equal(segment.getAttribute("stroke"), "var(--radiograph-mark-measurement)")
-    assert.equal(label.getAttribute("fill"), segment.getAttribute("stroke"))
-    assert.equal(label.getAttribute("stroke"), "none")
-    assert.equal(label.hasAttribute("paint-order"), false)
-    assert.equal(label.textContent, "123,46 mm")
-    assert.deepEqual(["x1", "y1", "x2", "y2"].map(key => Number(segment.getAttribute(key))),
-      [line.start.x * 2000, line.start.y * 1000, line.end.x * 2000, line.end.y * 1000])
-    for (const handle of group.querySelectorAll("rect,circle")) {
-      assert.equal(handle.getAttribute("fill"), "var(--radiograph-mark-measurement)")
-      assert.equal(handle.hasAttribute("stroke"), false)
-    }
-    if (item.offset) assert.equal(Number(label.getAttribute("y")) * dimensions.scale, item.offset[Number(mirrored)])
+    const scene = new PaperMarkerScene({ width: 1000, height: 500 })
+    try {
+      const dimensions = { widthPx: 2000, heightPx: 1000, scale: 0.5, mirrored }
+      const layout = layoutDistanceOverlay({ distances: selectSavedDistances(plan).slice(0, 1), selectedId: line.id,
+        intersections: [], emphasizeActive: false }, dimensions, { length: value => `${new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value)} mm`, angle: String, unavailable: "—" })
+      scene.update({ view: { ...dimensions, width: 1000, height: 500, pan: { x: 0, y: 0 } }, marker: null, editable: false,
+        activePart: null, color: "#00d9ff", circleColor: "#d6c66b", circleStrokeWidth: 1.25,
+        distances: { layout, style: { measurement: "#00d9ff", anatomy: "#00e676", interest: "#d6c66b", comparison: "#f59e0b", circleStrokeWidth: 1.25, fontFamily: "sans-serif" } } })
+      const group = scene.scope.project.getItem({ name: `distance:${line.id}` })
+      const segment = group.children.find(child => child.className === "Path"), label = group.children.find(child => child.className === "PointText")
+      const expected = mirrored && item.angle !== -90 ? -item.angle : item.angle
+      const angle = Math.atan2(label.matrix.b, mirrored ? -label.matrix.a : label.matrix.a) * 180 / Math.PI
+      assert.ok(Math.abs(angle - expected) < 1e-10, `${angle} != ${expected}`)
+      assert.equal(Math.sign(label.matrix.a * label.matrix.d - label.matrix.b * label.matrix.c), mirrored ? -1 : 1)
+      assert.equal(group.children.filter(child => child.className === "Path").length, 1)
+      assert.equal(segment.strokeColor.toCSS(true), "#00d9ff")
+      assert.equal(label.fillColor.toCSS(true), "#00d9ff")
+      assert.equal(label.strokeColor, null)
+      assert.equal(label.content, "123,5 mm")
+      assert.deepEqual([segment.firstSegment.point.x, segment.firstSegment.point.y, segment.lastSegment.point.x, segment.lastSegment.point.y],
+        [line.start.x * 2000, line.start.y * 1000, line.end.x * 2000, line.end.y * 1000])
+    } finally { scene.remove() }
   }
 })
 
@@ -2592,7 +2813,7 @@ test("saved distances remain selectable during a background read, withhold cache
 })
 
 
-test("saved distances use the recalibration acknowledgement's official results immediately without another read or local rounding", async () => {
+test("saved distances use the recalibration acknowledgement's official results without local rounding or another clinical write", async () => {
   const server = backend(), queryClient = client()
   server.persisted = savedDistancesPlan()
   globalThis.fetch = async (url, init) => {
@@ -2608,36 +2829,41 @@ test("saved distances use the recalibration acknowledgement's official results i
   await openSavedDistances(view)
   await openCalibration(view)
   fireEvent.change(await referenceInput(view, "Comprimento real"), { target: { value: "35" } })
-  const readsBeforeSave = server.calls.filter(call => call.url.endsWith("/plan") && call.method === "GET").length
   fireEvent.click(view.getByRole("button", { name: "Atualizar calibra\u00e7\u00e3o", exact: true }))
   await savedImageOptions(view)
   assert.ok(!view.container.querySelector("[data-distance-overlay]"))
   const list = await openSavedDistances(view)
   fireEvent.click(list.querySelector("button"))
-  assert.equal(view.container.querySelector(`[data-distance-id="${server.persisted.document.objects[0].id}"] text`).textContent, "77,12 mm")
-  assert.match(list.textContent, /77,12 mm/)
+  await frame()
+  const group = runtime.item(view, `distance:${server.persisted.document.objects[0].id}`)
+  assert.equal(group.children.find(child => child.className === "PointText").content, "77,1 mm")
+  assert.match(list.textContent, /77,1 mm/)
   assert.equal(list.textContent.includes("123,46 mm"), false)
   assert.equal(server.persisted.document.objects[0].measurement.values.length, 77.1234567)
   assert.equal(server.calls.filter(call => call.method === "PUT").length, 1)
-  assert.equal(server.calls.filter(call => call.url.endsWith("/plan") && call.method === "GET").length, readsBeforeSave)
+  assert.equal(server.calls.filter(call => call.method === "PATCH").length, 0)
+  assert.equal(queryClient.getQueryData(keys.imagePlan(image.caseId, image.id)).document.objects[0].measurement.values.length, 77.1234567)
 })
 
-test("saved distances use English labels and unit formatting consistently in the list and overlay", () => {
+test("saved distances use English labels and unit formatting consistently in the list and scene", async () => {
   const en = { cases: JSON.parse(readFileSync(new URL("../src/i18n/messages/en/cases.json", import.meta.url), "utf8")) }
   const saved = savedDistancesPlan()
   saved.document.objects[0].label = null
   saved.document.objects[0].measurement.values.length = 1234.56789
-  const distances = selectSavedDistances(saved)
-  const selectedId = distances[0].line.id
+  const distances = selectSavedDistances(saved), selectedId = distances[0].line.id
   const view = render(h(NextIntlClientProvider, { locale: "en", timeZone: "UTC", messages: en },
     h(CaseImageToolsPanel, { measurements: true, onMeasurements() {}, openDisabled: false, onOpen() {}, readError: false,
       canRetryRead: false, onRetryRead() {}, loading: false, distanceActive: true }),
-    h(CaseImageDistanceValues, { distances, selectedId, selectionDisabled: false, onSelect() {} }),
-    h("svg", { "aria-hidden": true }, h(DistanceOverlay, { distances, selectedId, view: { widthPx: 2000, heightPx: 1000, scale: 0.5, mirrored: false } }))))
-  const button = view.getByRole("button", { name: "Distance 1 1,234.57 mm" })
+    h(CaseImageDistanceValues, { distances, selectedId, selectionDisabled: false, onSelect() {}, intersections: [], showLineNames: true }),
+    h(CaseImageViewer, { name: "local", brightness: 100, contrast: 100, inverted: false, rendering: { url: "data:image/png;base64,", widthPx: 2000, heightPx: 1000 },
+      editor: { kind: "none" }, distanceOverlay: { distances, selectedId, intersections: [], emphasizeActive: false } })))
+  await ready(view)
+  const button = view.getByRole("button", { name: /Line 1.*1,234.6 mm/ })
   assert.equal(button.getAttribute("aria-pressed"), "true")
-  assert.equal(view.container.querySelector("[data-distance-selected=true] text").textContent, "1,234.57 mm")
-  assert.ok(view.getByRole("button", { name: "Distance 2 —" }))
+  const group = runtime.item(view, `distance:${selectedId}`)
+  assert.equal(group.children.find(child => child.className === "PointText").content, "1,234.6 mm")
+  fireEvent.click(view.getByRole("button", { name: en.cases.workspace.distance.expandLengths }))
+  assert.ok(view.getByRole("button", { name: /Line 2.*—/ }))
 })
 
 
@@ -3879,11 +4105,10 @@ test("distance preview is unavailable after a newer plan revision and late point
   assert.equal(server.calls.filter(call => call.method !== "GET").length, 1)
 })
 
-test("recalibration retains its explicitly selected LINE after a definitive failure and remount before retry", async () => {
+test("recalibration retry preserves independent LINE geometry after failure and remount", async () => {
   const server = backend(), queryClient = client()
   server.persisted = editableDistancesPlan()
-  const id = server.persisted.document.objects.filter(object => object.type === "LINE")[1].id
-  const others = structuredClone(server.persisted.document.objects.filter(object => object.id !== id))
+  const before = structuredClone(server.persisted.document.objects)
   let reject = true
   globalThis.fetch = async (url, init) => {
     if (init?.method === "PUT" && reject) {
@@ -3895,118 +4120,84 @@ test("recalibration retains its explicitly selected LINE after a definitive fail
   let hook = renderHook(() => useImageCalibration(image, true, false), { wrapper: wrapper(queryClient) })
   await waitFor(() => assert.equal(hook.result.current.canEdit, true))
   act(() => hook.result.current.changeReference("35"))
-  const name = index => distanceCopy.defaultName.replace("{index}", String(index))
-  const input = hook.result.current.command(name, id)
-  assert.equal(input.distanceId, id)
+  const input = hook.result.current.command()
+  assert.deepEqual(Object.keys(input).sort(), ["baseRevision", "calibration"])
   await act(async () => { assert.equal((await hook.result.current.save.mutateAsync({ input })).phase, "error") })
+  assert.deepEqual(server.persisted.document.objects, before)
   hook.unmount()
   hook = renderHook(() => useImageCalibration(image, true, false), { wrapper: wrapper(queryClient) })
   await waitFor(() => assert.equal(hook.result.current.canSave, true))
-  const recovered = hook.result.current.command(name)
-  assert.equal(recovered.distanceId, id)
+  const recovered = hook.result.current.command()
+  assert.deepEqual(recovered, input)
   reject = false
   await act(async () => { assert.equal((await hook.result.current.save.mutateAsync({ input: recovered })).phase, "saved") })
-  assert.equal(server.persisted.document.objects.length, 3)
-  assert.deepEqual(server.persisted.document.objects.filter(object => object.id !== id), others)
-  const line = server.persisted.document.objects.find(object => object.id === id)
-  closePoint(line.start, server.persisted.document.calibration.start)
-  closePoint(line.end, server.persisted.document.calibration.end)
+  assert.deepEqual(server.persisted.document.objects, before)
+  assert.equal(server.persisted.document.calibration.known_length_mm, 35)
   assert.equal(server.calls.filter(call => call.method === "PUT").length, 2)
+  assert.equal(server.calls.some(call => call.method === "PATCH"), false)
 })
 
-for (const kind of ["line", "circle"]) test(`calibration ${kind} and recalibration return to the same distance; reopening or dragging blank space cannot create another`, async () => {
+for (const kind of ["line", "circle"]) test(`calibration ${kind} opens a local untouched distance and recalibration never persists it`, async () => {
   const server = backend(), queryClient = client()
   globalThis.fetch = server.fetch
   const view = render(h(Workspace, { queryClient }))
   await editingWorkspace(view)
   if (kind === "circle") fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.circle, exact: true }))
   fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.remote.save, exact: true }))
-  await view.findByText(distanceCopy.editingSaved)
-  const key = keys.imageDistanceDraft(image.caseId, image.id), id = server.persisted.document.objects[0].id
-  assert.equal(queryClient.getQueryData(key).kind, "distance-update")
-  assert.equal(queryClient.getQueryData(key).id, id)
-  assert.ok(!view.container.querySelector("[data-calibration-circle]"))
-  const first = structuredClone(server.persisted.document.objects[0])
-  await openCalibration(view)
-  fireEvent.change(await referenceInput(view, kind === "line" ? "Comprimento real" : "Diâmetro real"), { target: { value: "35" } })
-  const viewport = distanceRect(view)
-  // Move the existing line/diameter instead of keeping the old geometry.
-  viewerPointer(viewport, "pointerdown", 500, 350)
-  viewerPointer(viewport, "pointermove", 550, 300)
-  viewerPointer(viewport, "pointerup", 550, 300)
-  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.update, exact: true }))
-  await view.findByText(distanceCopy.editingSaved)
-  assert.equal(view.getByRole("button", { name: toolsCopy.title, exact: true }).getAttribute("aria-pressed"), "true")
-  const plan = server.persisted, line = plan.document.objects[0], reference = plan.document.calibration
-  assert.equal(plan.document.objects.length, 1)
-  assert.equal(line.id, id)
-  assert.notDeepEqual(line.start, first.start)
-  closePoint(line.end, kind === "line" ? reference.end : reference.edge)
-  closePoint(line.start, kind === "line" ? reference.start : { x: 2 * reference.center.x - reference.edge.x, y: 2 * reference.center.y - reference.edge.y })
-  assert.equal(server.calls.filter(call => call.method === "PUT").at(-1).body.distanceId, id)
-  assert.equal(view.container.querySelector(`[data-distance-id="${id}"] text`).textContent, "35,00 mm")
-  assert.ok(!view.container.querySelector("[data-calibration-circle]"))
+  const key = keys.imageDistanceDraft(image.caseId, image.id)
+  await waitFor(() => assert.equal(queryClient.getQueryData(key)?.kind, "distance-create"))
+  const first = structuredClone(queryClient.getQueryData(key))
+  assert.equal(first.untouched, true)
+  assert.deepEqual(server.persisted.document.objects, [])
   assert.equal(hasImagePlanDraft(queryClient, image.caseId, image.id), false)
-  const draft = structuredClone(queryClient.getQueryData(key))
-  fireEvent.click(view.getByRole("button", { name: distanceCopy.title, exact: true }))
-  viewerPointer(viewport, "pointerdown", 850, 150)
-  viewerPointer(viewport, "pointermove", 1000, 250)
-  viewerPointer(viewport, "pointerup", 1000, 250)
-  assert.deepEqual(queryClient.getQueryData(key), draft)
-  fireEvent.click(view.getByRole("button", { name: distanceCopy.cancelEditing }))
-  fireEvent.click(view.getByRole("button", { name: distanceCopy.title, exact: true }))
-  await view.findByText(distanceCopy.editingSaved)
-  assert.equal(queryClient.getQueryData(key).kind, "distance-update")
-  assert.equal(queryClient.getQueryData(key).id, id)
-  assert.equal(server.persisted.document.objects.length, 1)
-  assert.equal(server.calls.filter(call => call.method === "PUT").length, 2)
+  await openCalibration(view)
+  assert.equal(queryClient.getQueryData(key), null)
+  fireEvent.change(await referenceInput(view, messages.cases.workspace.calibration.remote[kind === "line" ? "length" : "diameter"]), { target: { value: "35" } })
+  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.update, exact: true }))
+  await waitFor(() => assert.equal(queryClient.getQueryData(key)?.kind, "distance-create"))
+  assert.equal(queryClient.getQueryData(key).untouched, true)
+  assert.notEqual(queryClient.getQueryData(key).id, first.id)
+  assert.equal(view.getByRole("button", { name: toolsCopy.title, exact: true }).getAttribute("aria-pressed"), "true")
+  assert.deepEqual(server.persisted.document.objects, [])
+  assert.equal(server.persisted.document.calibration.kind, kind === "line" ? "REFERENCE_LINE" : "REFERENCE_CIRCLE")
+  const writes = server.calls.filter(call => call.method === "PUT")
+  assert.equal(writes.length, 2)
+  for (const call of writes) assert.deepEqual(Object.keys(call.body).sort(), ["baseRevision", "calibration"])
   assert.equal(server.calls.some(call => call.method === "PATCH"), false)
+  await ready(view)
+  assert.equal(runtime.item(view, "calibration-circle").visible, false)
 })
 
-test("line calibration handoff saves one independent distance, opens Tools with official mm and edits without changing scale", async () => {
-  const server = backend(), queryClient = client(), notices = distanceNotices()
-  const official = distanceResultBackend(server, 37.512345)
-  globalThis.fetch = (url, init) => init?.method === "PATCH" ? official(url, init) : server.fetch(url, init)
+test("line calibration handoff leaves an untouched draft and only an explicit distance command creates its LINE", async () => {
+  const server = backend(), queryClient = client()
+  globalThis.fetch = distanceResultBackend(server, 37.512345)
   const view = render(h(Workspace, { queryClient }))
   await editingWorkspace(view)
-  const saveCalibration = view.getByRole("button", { name: messages.cases.workspace.calibration.remote.save, exact: true })
-  act(() => { fireEvent.click(saveCalibration); fireEvent.click(saveCalibration) })
-  await waitFor(() => assert.equal(view.getByRole("button", { name: toolsCopy.title, exact: true }).getAttribute("aria-pressed"), "true"))
-  await view.findByText(distanceCopy.editingSaved)
-  const line = server.persisted.document.objects[0], id = line.id
-  const calibration = structuredClone(server.persisted.document.calibration)
-  const command = server.calls.find(call => call.method === "PUT").body
-  assert.equal(command.initialDistance.id, id)
-  closePoint(line.start, calibration.start); closePoint(line.end, calibration.end)
-  assert.equal(line.measurement.values.length, 25)
-  assert.equal(view.container.querySelector(`[data-distance-id="${id}"] text`).textContent, "25,00 mm")
-  assert.ok(!view.container.querySelector(`[data-distance-id="${id}"] line`))
-  assert.ok(view.container.querySelector("[data-distance-draft] line"))
-  assert.equal(view.getByRole("button", { name: distanceCopy.update, exact: true }).disabled, true)
-  assert.equal(hasImagePlanDraft(queryClient, image.caseId, image.id), false)
+  const action = view.getByRole("button", { name: messages.cases.workspace.calibration.remote.save, exact: true })
+  act(() => { fireEvent.click(action); fireEvent.click(action) })
+  const key = keys.imageDistanceDraft(image.caseId, image.id)
+  await waitFor(() => assert.equal(queryClient.getQueryData(key)?.kind, "distance-create"))
+  const draft = structuredClone(queryClient.getQueryData(key)), calibration = structuredClone(server.persisted.document.calibration)
+  assert.equal(draft.untouched, true)
+  assert.deepEqual(server.persisted.document.objects, [])
   assert.equal(server.calls.filter(call => call.method === "PUT").length, 1)
-  assert.equal(server.calls.filter(call => call.method === "PATCH").length, 0)
-  assert.equal(notices.filter(item => item.kind === "success").length, 1)
-  const viewport = distanceRect(view)
-  await waitFor(() => assert.ok(document.activeElement === viewport))
-  viewerPointer(viewport, "pointerdown", 500, 350)
-  viewerPointer(viewport, "pointermove", 520, 360)
-  assert.equal(view.container.querySelector(`[data-distance-id="${id}"] text`).textContent, "22,53 mm")
-  viewerPointer(viewport, "pointercancel", 520, 360)
-  assert.equal(view.container.querySelector(`[data-distance-id="${id}"] text`).textContent, "25,00 mm")
-  fireEvent.keyDown(view.getByRole("button", { name: distanceCopy.targets.end, exact: true }), { key: "ArrowRight", shiftKey: true })
-  assert.equal(view.container.querySelector(`[data-distance-id="${id}"] text`).textContent, "25,63 mm")
-  fireEvent.click(view.getByRole("button", { name: distanceCopy.update, exact: true }))
-  await waitFor(() => assert.equal(notices.filter(item => item.kind === "success").length, 2))
-  assert.equal(view.container.querySelector(`[data-distance-id="${id}"] text`).textContent, "37,51 mm")
-  assert.deepEqual(server.persisted.document.calibration, calibration)
+  assert.equal(server.calls.some(call => call.method === "PATCH"), false)
+  const hook = renderHook(() => useImageDistance(image, true, false), { wrapper: wrapper(queryClient) })
+  await waitFor(() => assert.equal(hook.result.current.canEdit, true))
+  act(() => assert.equal(hook.result.current.acceptGuideForNewDistance(), true))
+  const command = { kind: "distance-create", id: draft.id, label: draft.label, baseRevision: draft.baseRevision, ...draft.geometry }
+  let result
+  await act(async () => { result = await requestPlanEditSave(queryClient, { caseId: image.caseId, imageId: image.id }, command) })
+  assert.equal(result.phase, "saved")
   assert.equal(server.persisted.document.objects.length, 1)
-  assert.equal(server.persisted.document.objects[0].id, id)
+  assert.equal(server.persisted.document.objects[0].id, draft.id)
+  assert.equal(server.persisted.document.objects[0].measurement.values.length, 37.512345)
+  assert.deepEqual(server.persisted.document.calibration, calibration)
   assert.equal(server.calls.filter(call => call.method === "PUT").length, 1)
   assert.equal(server.calls.filter(call => call.method === "PATCH").length, 1)
 })
 
-test("line calibration handoff reuses the captured seed on GET confirmation and only opens Tools after both effects exist", async () => {
+test("line calibration handoff opens an untouched draft only after GET confirms a lost acknowledgement", async () => {
   const server = backend(), queryClient = client()
   let written = false, verify = false
   globalThis.fetch = async (url, init) => {
@@ -4021,13 +4212,15 @@ test("line calibration handoff reuses the captured seed on GET confirmation and 
   await editingWorkspace(view)
   fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.remote.save, exact: true }))
   await view.findByText(messages.cases.workspace.calibration.remote.uncertain)
-  assert.equal(view.getByRole("button", { name: imageCopy.title, exact: true }).getAttribute("aria-pressed"), "true")
-  const id = server.persisted.document.objects[0].id
+  const key = keys.imageDistanceDraft(image.caseId, image.id)
+  assert.equal(queryClient.getQueryData(key) ?? null, null)
+  assert.deepEqual(server.persisted.document.objects, [])
   verify = true
   fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.remote.check, exact: true }))
-  await view.findByText(distanceCopy.editingSaved)
+  await waitFor(() => assert.equal(queryClient.getQueryData(key)?.kind, "distance-create"))
+  assert.equal(queryClient.getQueryData(key).untouched, true)
   assert.equal(view.getByRole("button", { name: toolsCopy.title, exact: true }).getAttribute("aria-pressed"), "true")
-  assert.equal(queryClient.getQueryData(keys.imageDistanceDraft(image.caseId, image.id)).id, id)
+  assert.deepEqual(server.persisted.document.objects, [])
   assert.equal(server.calls.filter(call => call.method === "PUT").length, 1)
   assert.equal(server.calls.some(call => call.method === "PATCH"), false)
 })
@@ -4054,21 +4247,23 @@ test("calibration handoff preserves ambiguous legacy distances and circle hides 
   assert.equal(server.calls.some(call => call.method === "PATCH"), false)
 })
 
-test("line calibration handoff rejects a full plan without a partial save and explains the limit", async () => {
+test("line calibration handoff saves calibration on a full plan and reports capacity without creating a distance", async () => {
   const server = backend(), queryClient = client(), notices = distanceNotices()
   const saved = savedDistancesPlan(), angle = saved.document.objects[1]
   saved.document.objects = Array.from({ length: 500 }, (_, i) => ({ ...angle, id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}` }))
+  const before = structuredClone(saved.document.objects)
   server.persisted = saved; globalThis.fetch = server.fetch
   const view = render(h(Workspace, { queryClient }))
   await openCalibration(view)
-  fireEvent.change(await referenceInput(view, "Comprimento real"), { target: { value: "35" } })
-  const key = keys.imageCalibrationDraft(image.caseId, image.id), before = structuredClone(queryClient.getQueryData(key))
+  fireEvent.change(await referenceInput(view, messages.cases.workspace.calibration.remote.length), { target: { value: "35" } })
   fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.calibration.update, exact: true }))
-  assert.equal(notices.length, 1)
-  assert.equal(notices[0].title, messages.cases.workspace.calibration.remote.distanceLimitTitle)
-  assert.deepEqual(queryClient.getQueryData(key), before)
-  assert.equal(server.calls.some(call => call.method !== "GET"), false)
-  assert.equal(server.persisted.document.objects.length, 500)
+  await waitFor(() => assert.ok(notices.some(item => item.title === messages.cases.workspace.calibration.remote.distanceLimitTitle)))
+  assert.equal(queryClient.getQueryData(keys.imageCalibrationDraft(image.caseId, image.id)), null)
+  assert.equal(queryClient.getQueryData(keys.imageDistanceDraft(image.caseId, image.id)) ?? null, null)
+  assert.equal(server.persisted.document.calibration.known_length_mm, 35)
+  assert.deepEqual(server.persisted.document.objects, before)
+  assert.equal(server.calls.filter(call => call.method === "PUT").length, 1)
+  assert.equal(server.calls.some(call => call.method === "PATCH"), false)
 })
 
 test("line calibration handoff does not choose arbitrarily between matching saved distances", async () => {
@@ -4088,4 +4283,382 @@ test("line calibration handoff does not choose arbitrarily between matching save
   assert.equal(queryClient.getQueryData(keys.imageDistanceDraft(image.caseId, image.id)), null)
   assert.equal(view.container.querySelectorAll("[data-distance-row][aria-pressed=true]").length, 0)
   assert.equal(server.persisted.document.objects.length, 3)
+})
+
+
+test("visual persistence: remote camera and filters hydrate once and explicit save survives a new viewer and viewport", async () => {
+  const server = backend(), queryClient = client(), copy = messages.cases.workspace.viewer
+  server.persisted = editableDistancesPlan()
+  server.persisted.document.viewer_state = { version: 1, camera: { coordinate_space: "ORIGINAL_IMAGE_PIXELS", width_px: 2000, height_px: 1000,
+    center: { x: 800, y: 600 }, scale: 0.5, reference_scale: 0.5, rotation_degrees: 90, mirrored: true },
+    display: { brightness: 120, contrast: 80, inverted: false } }
+  const clinical = structuredClone(server.persisted.document.objects)
+  globalThis.fetch = server.fetch
+  const view = render(h(React.StrictMode, null, h(Workspace, { queryClient })))
+  await view.findByRole("slider", { name: copy.rotate }); await ready(view); await frame()
+  fireEvent.click(view.getByRole("button", { name: imageCopy.title, exact: true })); await frame()
+  const dial = view.getByRole("slider", { name: copy.rotate })
+  assert.equal(dial.getAttribute("aria-valuenow"), "90")
+  assert.equal(view.getByRole("slider", { name: imageCopy.brightness }).value, "120")
+  const scope = runtime.getScope(view.container.querySelector("canvas"))
+  const projected = scope.view.projectToView({ x: 1200, y: 650 })
+  assert.ok(Math.abs(projected.x - 475) < 1e-8); assert.ok(Math.abs(projected.y - 150) < 1e-8)
+  assert.equal(server.calls.filter(call => call.method !== "GET").length, 0)
+  fireEvent.keyDown(dial, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" }); await frame()
+  const brightness = view.getByRole("slider", { name: imageCopy.brightness })
+  fireEvent.pointerDown(brightness, { pointerId: 1 }); fireEvent.change(brightness, { target: { value: "145" } })
+  fireEvent.pointerUp(brightness, { pointerId: 1 }); await frame()
+  assert.equal(server.calls.filter(call => call.method !== "GET").length, 0)
+  fireEvent.click(view.getByRole("button", { name: copy.visualState.save }))
+  await waitFor(() => assert.equal(queryClient.getQueryData(keys.imagePlanSave(image.caseId, image.id))?.phase, "saved"))
+  assert.equal(server.persisted.document.viewer_state.camera.rotation_degrees, 91)
+  assert.equal(server.persisted.document.viewer_state.display.brightness, 145)
+  assert.deepEqual(server.persisted.document.objects, clinical)
+  assert.deepEqual(server.calls.filter(call => call.method !== "GET").map(call => call.body.kind), ["viewer-state-set"])
+  const saved = structuredClone(server.persisted.document.viewer_state)
+  view.unmount()
+  const reopened = render(h(Workspace, { queryClient })); await ready(reopened); await frame()
+  act(() => { for (const observer of resizeObservers) observer.resize(600, 400) }); await frame()
+  const next = runtime.getScope(reopened.container.querySelector("canvas")), matrix = next.view.matrix
+  assert.equal(reopened.getByRole("slider", { name: copy.rotate }).getAttribute("aria-valuenow"), "91")
+  assert.ok(Math.abs(Math.hypot(matrix.a, matrix.b) - saved.camera.scale) < 1e-8)
+  const center = next.view.viewToProject({ x: 300, y: 200 })
+  assert.ok(Math.abs(center.x - saved.camera.center.x) < 1e-8); assert.ok(Math.abs(center.y - saved.camera.center.y) < 1e-8)
+  assert.equal(server.calls.filter(call => call.method !== "GET").length, 1)
+})
+
+test("visual persistence: blur, five-minute tick and controlled navigation share the writer without a clinical draft", async () => {
+  const server = backend(), queryClient = client(), copy = messages.cases.workspace.viewer
+  server.persisted = editableDistancesPlan(); globalThis.fetch = server.fetch
+  const oldSet = window.setInterval, oldClear = window.clearInterval
+  let periodic, navigated = 0
+  window.setInterval = (callback, delay, ...args) => { if (delay === 300_000) { periodic = callback; return 987654 }; return oldSet.call(window, callback, delay, ...args) }
+  window.clearInterval = id => { if (id !== 987654) oldClear.call(window, id) }
+  try {
+    const view = render(h(Workspace, { queryClient, navigate: () => navigated++ }))
+    await view.findByRole("slider", { name: copy.rotate }); await ready(view)
+    const rotate = async () => {
+      const dial = view.getByRole("slider", { name: copy.rotate })
+      fireEvent.keyDown(dial, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" }); await frame()
+    }
+    await rotate()
+    assert.equal(hasImagePlanDraft(queryClient, image.caseId, image.id), false)
+    fireEvent(window, new dom.window.Event("blur"))
+    await waitFor(() => assert.equal(server.calls.filter(call => call.method !== "GET").length, 1))
+    await waitFor(() => assert.equal(queryClient.getQueryData(keys.imagePlanSave(image.caseId, image.id))?.phase, "saved"))
+    await rotate()
+    assert.equal(typeof periodic, "function")
+    fireEvent.click(view.getByRole("button", { name: imageCopy.title, exact: true })); await frame()
+    const brightness = view.getByRole("slider", { name: imageCopy.brightness })
+    fireEvent.pointerDown(brightness, { pointerId: 1 }); fireEvent.change(brightness, { target: { value: "130" } })
+    await act(async () => periodic())
+    assert.equal(server.calls.filter(call => call.method !== "GET").length, 1)
+    fireEvent.pointerUp(brightness, { pointerId: 1 })
+    await waitFor(() => assert.equal(server.calls.filter(call => call.method !== "GET").length, 2))
+    await waitFor(() => assert.equal(queryClient.getQueryData(keys.imagePlanSave(image.caseId, image.id))?.phase, "saved"))
+    await rotate()
+    fireEvent.click(view.getByRole("button", { name: "Navigate" }))
+    await waitFor(() => assert.equal(navigated, 1))
+    assert.equal(server.calls.filter(call => call.method !== "GET").length, 3)
+    assert.ok(server.calls.filter(call => call.method !== "GET").every(call => call.body.kind === "viewer-state-set"))
+    view.unmount()
+  } finally { window.setInterval = oldSet; window.clearInterval = oldClear }
+})
+
+test("navigation stage 10: camera navigation and official refresh never create a clinical draft or write", async () => {
+  const server = backend(), queryClient = client()
+  server.persisted = editableDistancesPlan()
+  server.persisted.document.viewport = { zoom: 17, pan_x: 0.4, pan_y: -0.3 }
+  globalThis.fetch = server.fetch
+  const view = render(h(Workspace, { queryClient }))
+  await openSavedDistances(view); await ready(view)
+  const viewport = view.container.querySelector("[data-calibration-viewport]")
+  const dial = view.getByRole("slider", { name: messages.cases.workspace.viewer.rotate })
+  fireEvent.keyDown(dial, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" })
+  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.viewer.zoomIn }))
+  fireEvent.keyDown(viewport, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" }); await frame()
+  const camera = runtime.matrix(view)
+  const list = view.getByRole("list", { name: distanceCopy.list })
+  fireEvent.click(list.querySelector("button")); await frame()
+  assert.equal(runtime.matrix(view), camera)
+  const updated = structuredClone(server.persisted)
+  updated.document.objects[0].measurement.values.length = 987.654321
+  act(() => queryClient.setQueryData(keys.imagePlan(image.caseId, image.id), updated))
+  await frame()
+  assert.equal(runtime.matrix(view), camera)
+  assert.equal(hasImagePlanDraft(queryClient, image.caseId, image.id), false)
+  await waitFor(() => assert.match(view.container.textContent, /987,7\s*mm/))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)) })
+  assert.equal(server.calls.some(call => call.method !== "GET"), false)
+  assert.deepEqual(server.persisted.document.viewport, { zoom: 17, pan_x: 0.4, pan_y: -0.3 })
+})
+
+test("navigation stage 10: pending autosave waits for a held keyboard preview and persists only its final geometry", async () => {
+  const server = backend(), queryClient = client()
+  server.persisted = editableDistancesPlan(); globalThis.fetch = distanceResultBackend(server)
+  const view = render(h(Workspace, { queryClient }))
+  const viewport = await editFirstDistance(view); await ready(view)
+  fireEvent.pointerLeave(viewport)
+  fireEvent.keyDown(viewport, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" })
+  const draftKey = keys.imageDistanceDraft(image.caseId, image.id)
+  const first = structuredClone(queryClient.getQueryData(draftKey))
+  fireEvent.keyDown(viewport, { key: "ArrowRight" })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)) })
+  assert.equal(server.calls.filter(call => call.method === "PATCH").length, 0)
+  assert.deepEqual(queryClient.getQueryData(draftKey).geometry, first.geometry)
+  fireEvent.keyUp(window, { key: "ArrowRight" })
+  const latest = structuredClone(queryClient.getQueryData(draftKey).geometry), camera = runtime.matrix(view)
+  assert.ok(latest.start.x > first.geometry.start.x)
+  await waitFor(() => assert.equal(server.calls.filter(call => call.method === "PATCH").length, 1), { timeout: 2500 })
+  await waitFor(() => assert.equal(queryClient.getQueryData(keys.imagePlanSave(image.caseId, image.id)).phase, "saved"))
+  const persisted = server.persisted.document.objects.find(object => object.id === first.id)
+  closePoint(persisted.start, latest.start); closePoint(persisted.end, latest.end)
+  assert.equal(runtime.matrix(view), camera)
+  assert.equal(server.calls.filter(call => call.method === "PATCH").length, 1)
+})
+
+for (const commitBeforeAck of [false, true]) test(`navigation stage 10: a delayed own acknowledgement preserves a newer ${commitBeforeAck ? "committed" : "captured"} edit and camera through the existing writer`, async () => {
+  const server = backend(), queryClient = client(), gate = deferred()
+  server.persisted = editableDistancesPlan()
+  const official = distanceResultBackend(server), requests = []
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === "PATCH") {
+      requests.push(JSON.parse(init.body))
+      if (requests.length === 1) await gate.promise
+    }
+    return official(url, init)
+  }
+  const view = render(h(Workspace, { queryClient }))
+  const viewport = await editFirstDistance(view); await ready(view)
+  fireEvent.pointerLeave(viewport)
+  fireEvent.keyDown(viewport, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" })
+  await waitFor(() => assert.equal(requests.length, 1), { timeout: 2500 })
+  const draftKey = keys.imageDistanceDraft(image.caseId, image.id), submitted = structuredClone(queryClient.getQueryData(draftKey))
+  const scope = runtime.getScope(viewport.querySelector("canvas")), point = scope.view.projectToView({ x: submitted.geometry.start.x * 2000, y: submitted.geometry.start.y * 1000 })
+  const rect = viewport.getBoundingClientRect()
+  fireEvent.pointerDown(viewport, { button: 0, clientX: rect.left + point.x, clientY: rect.top + point.y })
+  fireEvent.pointerMove(viewport, { clientX: rect.left + point.x + 8.25, clientY: rect.top + point.y + 4.5 }); await frame()
+  const handle = runtime.item(view, "start"), preview = { x: handle.position.x, y: handle.position.y }
+  if (commitBeforeAck) {
+    fireEvent.pointerUp(viewport, { clientX: rect.left + point.x + 8.25, clientY: rect.top + point.y + 4.5 }); await frame()
+    assert.equal(requests.length, 1)
+    assert.ok(queryClient.getQueryData(draftKey).geometry.start.x > submitted.geometry.start.x,
+      JSON.stringify({ submitted: submitted.geometry, current: queryClient.getQueryData(draftKey).geometry, preview }))
+  }
+  const dial = view.getByRole("slider", { name: messages.cases.workspace.viewer.rotate })
+  const camera = runtime.matrix(view)
+  await act(async () => { gate.resolve(); await gate.promise })
+  await waitFor(() => assert.equal(queryClient.getQueryData(keys.imagePlan(image.caseId, image.id)).revision, submitted.baseRevision + 1))
+  await frame()
+  assert.ok(Math.abs(handle.position.x - preview.x) < 1e-8)
+  assert.ok(Math.abs(handle.position.y - preview.y) < 1e-8)
+  assert.equal(runtime.matrix(view), camera)
+  assert.equal(requests.length, 1)
+  if (!commitBeforeAck) { fireEvent.pointerUp(viewport, { clientX: rect.left + point.x + 8.25, clientY: rect.top + point.y + 4.5 }); await frame() }
+  const latest = structuredClone(queryClient.getQueryData(draftKey).geometry)
+  assert.ok(latest.start.x > submitted.geometry.start.x, JSON.stringify({ submitted: submitted.geometry, latest, preview }))
+  fireEvent.keyDown(dial, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" }); await frame()
+  const navigated = runtime.matrix(view)
+  fireEvent.pointerLeave(viewport)
+  await waitFor(() => assert.equal(requests.length, 2), { timeout: 2500 })
+  await waitFor(() => assert.equal(queryClient.getQueryData(keys.imagePlanSave(image.caseId, image.id)).phase, "saved"))
+  const persisted = server.persisted.document.objects.find(object => object.id === submitted.id)
+  closePoint(persisted.start, latest.start); closePoint(persisted.end, latest.end)
+  assert.equal(requests[1].baseRevision, requests[0].baseRevision + 1)
+  assert.equal(runtime.matrix(view), navigated)
+  assert.equal(server.persisted.document.objects[0].measurement.values.length, 42.987654)
+})
+
+
+test("navigation stage 10: angle accepts a newer local intent during its own autosave while real deletion still blocks stale callbacks", async () => {
+  const { useImageAngle } = await import("../src/features/cases/hooks/use-image-angle.ts")
+  const server = backend(), queryClient = client(), gate = deferred(), writes = []
+  server.persisted = editableDistancesPlan()
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === "PATCH") { writes.push(JSON.parse(init.body)); await gate.promise }
+    return server.fetch(url, init)
+  }
+  const hook = renderHook(() => useImageAngle(image, true, false, { active: true, calibrationEditing: false }), { wrapper: ({ children }) => h(QueryClientProvider, { client: queryClient },
+    h(NextIntlClientProvider, { locale: "pt-BR", timeZone: "UTC", messages }, children)) })
+  await waitFor(() => assert.equal(hook.result.current.canEdit, true))
+  const id = server.persisted.document.objects.find(object => object.type === "ANGLE").id
+  act(() => assert.equal(hook.result.current.beginUpdate(id), true))
+  const first = { start: { x: 0.2, y: 0.2 }, vertex: { x: 0.5, y: 0.6 }, end: { x: 0.8, y: 0.3 } }
+  act(() => { assert.equal(hook.result.current.changeGeometry(first, id), true); hook.result.current.scheduleAutosave(0) })
+  let saving
+  act(() => { saving = hook.result.current.submit(false, true) })
+  await waitFor(() => assert.equal(writes.length, 1))
+  const latest = { ...first, start: { x: 0.23, y: 0.21 } }
+  act(() => { assert.equal(hook.result.current.changeGeometry(latest, id), true); hook.result.current.scheduleAutosave(0) })
+  const previous = hook.result.current.changeGeometry
+  act(() => {
+    queryClient.setQueryData(keys.imageDeletion(image.caseId, image.id), { phase: "uncertain" })
+    assert.equal(previous({ ...latest, end: { x: 0.9, y: 0.4 } }, id), false)
+  })
+  act(() => queryClient.setQueryData(keys.imageDeletion(image.caseId, image.id), { phase: "idle" }))
+  await act(async () => { gate.resolve(); await saving })
+  const editor = queryClient.getQueryData(keys.imageAngleDraft(image.caseId, image.id))
+  assert.deepEqual(editor.geometry, latest)
+  assert.equal(editor.baseRevision, writes[0].baseRevision + 1)
+  assert.equal(writes.length, 1)
+  const official = queryClient.getQueryData(keys.imagePlan(image.caseId, image.id)).document.objects.find(object => object.id === id)
+  assert.deepEqual(official.start, first.start)
+  assert.equal(Boolean(editor.autosave.paused), false)
+})
+
+
+test("navigation stage 11: a large final body drag autosaves an update and keeps explicit deletion separate", async () => {
+  const server = backend(), queryClient = client()
+  server.persisted = editableDistancesPlan(); globalThis.fetch = distanceResultBackend(server)
+  const view = render(h(Workspace, { queryClient })), surface = await editFirstDistance(view)
+  await ready(view)
+  const key = keys.imageDistanceDraft(image.caseId, image.id), before = structuredClone(queryClient.getQueryData(key))
+  const scope = runtime.getScope(surface.querySelector("canvas")), rect = surface.getBoundingClientRect()
+  const source = { x: (before.geometry.start.x + before.geometry.end.x) * 1000, y: (before.geometry.start.y + before.geometry.end.y) * 500 }
+  const start = scope.view.projectToView(source)
+  const delta = 180 * scope.view.zoom
+  fireEvent.pointerDown(surface, { button: 0, clientX: rect.left + start.x, clientY: rect.top + start.y })
+  fireEvent.pointerMove(surface, { clientX: rect.left + start.x + delta, clientY: rect.top + start.y }); await frame()
+  fireEvent.pointerUp(surface, { clientX: rect.left + start.x + delta, clientY: rect.top + start.y }); await frame()
+  const latest = queryClient.getQueryData(key)
+  assert.equal(latest.id, before.id)
+  assert.ok(latest.geometry.start.x > before.geometry.start.x)
+  fireEvent.pointerLeave(surface)
+  await waitFor(() => assert.equal(queryClient.getQueryData(keys.imagePlanSave(image.caseId, image.id)).phase, "saved"), { timeout: 2500 })
+  const writes = server.calls.filter(call => call.method !== "GET")
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].body.kind, "distance-update")
+  assert.ok(server.persisted.document.objects.some(object => object.id === before.id))
+})
+
+
+test("global history: workspace autosave and restored selection share the writer and fresh official results", async () => {
+  const { workspaceHistory } = await import("../src/features/cases/lib/workspace-history.ts")
+  const server = backend(), queryClient = client()
+  const { ImagePlanSchema } = await import("../src/features/cases/schemas/image-plan.schema.ts")
+  server.persisted = ImagePlanSchema.parse(editableDistancesPlan())
+  const original = structuredClone(server.persisted.document.objects[0]), results = [42, 77, 88]
+  globalThis.fetch = async (url, init) => {
+    const response = await server.fetch(url, init)
+    if (init?.method !== "PATCH" || !response.ok) return response
+    const body = await response.json(), line = body.document.objects.find(object => object.id === original.id)
+    line.measurement = { status: "CALCULATED", calibration_id: body.document.calibration.result.calibration_id,
+      values: { length: results.shift() }, units: { length: "mm" } }
+    server.persisted = body
+    return Response.json(body)
+  }
+  const view = render(h(Workspace, { queryClient })), surface = await editFirstDistance(view)
+  await ready(view)
+  const history = workspaceHistory(queryClient, { caseId: image.caseId, imageId: image.id },
+    JSON.stringify([image.widthPx, image.heightPx, image.kind, image.pixelSpacingMm, image.imagerPixelSpacingMm]))
+  assert.equal(view.container.querySelectorAll("[data-viewer-history]").length, 0)
+  assert.equal(history.getSnapshot().canUndo, false)
+  fireEvent.keyDown(surface, { key: "ArrowRight" }); fireEvent.keyDown(surface, { key: "ArrowRight", repeat: true })
+  fireEvent.keyUp(window, { key: "ArrowRight" }); await frame(); fireEvent.pointerLeave(surface)
+  await waitFor(() => assert.equal(server.calls.filter(call => call.method === "PATCH").length, 1), { timeout: 2500 })
+  await waitFor(() => assert.equal(history.getSnapshot().canUndo, true))
+  const moved = structuredClone(server.persisted.document.objects.find(object => object.id === original.id)), camera = runtime.matrix(view)
+  assert.notDeepEqual(moved.start, original.start)
+  fireEvent.keyDown(surface, { key: "z", ctrlKey: true })
+  await waitFor(() => assert.equal(history.getSnapshot().canRedo, true))
+  closePoint(server.persisted.document.objects.find(object => object.id === original.id).start, original.start)
+  assert.equal(server.persisted.document.objects.find(object => object.id === original.id).measurement.values.length, 77)
+  assert.equal(history.getSnapshot().canUndo, false); assert.equal(runtime.matrix(view), camera)
+  const editor = queryClient.getQueryData(keys.imageDistanceDraft(image.caseId, image.id))
+  assert.equal(editor.id, original.id); assert.equal(editor.baseRevision, server.persisted.revision)
+  fireEvent.keyDown(surface, { key: "y", ctrlKey: true })
+  await waitFor(() => assert.equal(history.getSnapshot().canUndo, true))
+  closePoint(server.persisted.document.objects.find(object => object.id === original.id).start, moved.start)
+  assert.equal(server.persisted.document.objects.find(object => object.id === original.id).measurement.values.length, 88)
+  const writes = server.calls.filter(call => call.method === "PATCH")
+  assert.deepEqual(writes.map(call => call.body.kind), ["distance-update", "history-restore", "history-restore"])
+  assert.deepEqual(writes.map(call => call.body.baseRevision), [writes[0].body.baseRevision, writes[0].body.baseRevision + 1, writes[0].body.baseRevision + 2])
+  assert.equal(runtime.matrix(view), camera)
+  fireEvent.click(view.getByRole("button", { name: imageCopy.title, exact: true }))
+  const mirror = await view.findByRole("button", { name: imageCopy.mirror })
+  fireEvent.click(mirror); await frame()
+  assert.equal(mirror.getAttribute("aria-pressed"), "true"); assert.notEqual(runtime.matrix(view), camera)
+  fireEvent.keyDown(surface, { key: "z", ctrlKey: true }); await waitFor(() => assert.equal(mirror.getAttribute("aria-pressed"), "false")); await frame()
+  assert.equal(runtime.matrix(view), camera)
+  fireEvent.keyDown(surface, { key: "y", ctrlKey: true }); await waitFor(() => assert.equal(mirror.getAttribute("aria-pressed"), "true")); await frame()
+  const beforeResize = runtime.matrix(view).slice(7, -1).split(",").map(Number)
+  act(() => { for (const observer of resizeObservers) observer.resize(1300, 800) }); await frame()
+  fireEvent.keyDown(surface, { key: "z", ctrlKey: true }); await waitFor(() => assert.equal(mirror.getAttribute("aria-pressed"), "false")); await frame()
+  const afterResize = runtime.matrix(view).slice(7, -1).split(",").map(Number)
+  assert.equal(Math.abs(afterResize[0]), Math.abs(beforeResize[0]))
+  assert.equal(Math.abs(afterResize[3]), Math.abs(beforeResize[3]))
+  assert.equal(server.calls.filter(call => call.method === "PATCH").length, 3)
+})
+
+
+test("viewer reset: Reload persists the empty plan, clears drafts/history/display and reopens calibration at the initial camera", async () => {
+  const { workspaceHistory } = await import("../src/features/cases/lib/workspace-history.ts")
+  const server = backend(), queryClient = client()
+  server.persisted = editableDistancesPlan(); globalThis.fetch = distanceResultBackend(server)
+  const view = render(h(Workspace, { queryClient })), surface = await editFirstDistance(view); await ready(view)
+  const key = keys.imageDistanceDraft(image.caseId, image.id), original = queryClient.getQueryData(key)
+  const draft = { ...original, geometry: { ...original.geometry, start: { x: 0.23, y: 0.24 } },
+    autosave: { sequence: 1, dueAt: 0, paused: true }, localSequence: 1 }
+  act(() => queryClient.setQueryData(key, draft)); await frame()
+  const dial = view.getByRole("slider", { name: messages.cases.workspace.viewer.rotate })
+  fireEvent.keyDown(dial, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" }); await frame()
+  const canvas = surface.querySelector("canvas"), scope = runtime.getScope(canvas), camera = runtime.matrix(view), revision = server.persisted.revision
+  fireEvent.click(view.getByRole("button", { name: messages.cases.workspace.viewer.reload }))
+  await waitFor(() => assert.equal(queryClient.getQueryData(keys.imagePlanSave(image.caseId, image.id))?.phase, "saved"))
+  await ready(view); await frame()
+  assert.equal(surface.querySelector("canvas") === canvas, false); assert.equal(scope.projects.length, 0)
+  assert.equal(view.container.querySelectorAll("canvas").length, 1); assert.notEqual(runtime.matrix(view), camera)
+  assert.equal(view.getByRole("slider", { name: messages.cases.workspace.viewer.rotate }).getAttribute("aria-valuenow"), "0")
+  assert.equal(queryClient.getQueryData(key), null)
+  assert.equal(server.persisted.revision, revision + 1)
+  assert.equal(server.persisted.document.calibration, null); assert.deepEqual(server.persisted.document.objects, [])
+  const writes = server.calls.filter(call => call.method !== "GET")
+  assert.deepEqual(writes.map(call => call.body), [{ kind: "plan-reset", baseRevision: revision }])
+  assert.ok(view.getByRole("button", { name: imageCopy.calibrate, exact: true }))
+  const history = workspaceHistory(queryClient, { caseId: image.caseId, imageId: image.id },
+    JSON.stringify([image.widthPx, image.heightPx, image.kind, image.pixelSpacingMm, image.imagerPixelSpacingMm]))
+  assert.equal(history.getSnapshot().canUndo, false); assert.equal(history.getSnapshot().canRedo, false)
+  fireEvent.keyDown(surface, { key: "z", ctrlKey: true }); await frame()
+  assert.equal(server.calls.filter(call => call.method !== "GET").length, 1)
+  view.unmount()
+  const next = render(h(Workspace, { queryClient })); await ready(next)
+  assert.equal(queryClient.getQueryData(key), null)
+  assert.equal(queryClient.getQueryData(keys.imagePlan(image.caseId, image.id)).document.calibration, null)
+  assert.deepEqual(queryClient.getQueryData(keys.imagePlan(image.caseId, image.id)).document.objects, [])
+})
+
+
+test("viewer reset: pending and uncertain reload keep the canvas until GET confirms the reset without a second PATCH", async () => {
+  const server = backend(), queryClient = client(), gate = deferred(), entered = deferred()
+  server.persisted = editableDistancesPlan(); globalThis.fetch = distanceResultBackend(server)
+  const view = render(h(Workspace, { queryClient })), surface = await editFirstDistance(view); await ready(view)
+  const dial = view.getByRole("slider", { name: messages.cases.workspace.viewer.rotate })
+  fireEvent.keyDown(dial, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" }); await frame()
+  const key = keys.imageDistanceDraft(image.caseId, image.id), before = structuredClone(queryClient.getQueryData(key))
+  const canvas = surface.querySelector("canvas"), camera = runtime.matrix(view), requests = []
+  let allowCheck = false
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === "PATCH") {
+      requests.push("PATCH"); entered.resolve(); await gate.promise
+      await server.fetch(url, init); throw new TypeError("lost response after reset")
+    }
+    if (url.endsWith("/plan")) { requests.push("GET"); if (!allowCheck) throw new TypeError("offline") }
+    return server.fetch(url, init)
+  }
+  const reload = view.getByRole("button", { name: messages.cases.workspace.viewer.reload })
+  fireEvent.click(reload); await act(async () => { await entered.promise })
+  assert.equal(reload.disabled, true); assert.equal(surface.querySelector("canvas") === canvas, true)
+  await act(async () => { gate.resolve(); await new Promise(resolve => setTimeout(resolve, 0)) })
+  const check = await view.findByRole("button", { name: messages.cases.workspace.viewer.history.check })
+  assert.equal(surface.querySelector("canvas") === canvas, true); assert.equal(runtime.matrix(view), camera)
+  assert.deepEqual(queryClient.getQueryData(key).geometry, before.geometry)
+  act(() => { for (const observer of resizeObservers) observer.resize(0, 0) })
+  allowCheck = true; fireEvent.click(check)
+  await waitFor(() => assert.equal(queryClient.getQueryData(keys.imagePlanSave(image.caseId, image.id)).phase, "saved"))
+  act(() => { for (const observer of resizeObservers) observer.resize(1000, 700) })
+  await ready(view); await frame()
+  assert.equal(view.getByRole("slider", { name: messages.cases.workspace.viewer.rotate }).getAttribute("aria-valuenow"), "0")
+  assert.equal(surface.querySelector("canvas") === canvas, false)
+  assert.equal(queryClient.getQueryData(key), null); assert.equal(server.persisted.document.calibration, null)
+  assert.deepEqual(requests, ["PATCH", "GET", "GET"])
 })

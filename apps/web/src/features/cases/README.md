@@ -1,5 +1,313 @@
 # Feature de Casos
 
+**Ajuste visual de 30/11/2026 — controles do quadro**
+
+Dial de rotação maior no canto inferior direito, com ponto branco e zoom `−/+`
+logo abaixo. Barra superior mantém ação de ferramenta/mão, recarregar e fullscreen;
+os botões visíveis de undo/redo foram retirados a pedido do usuário, preservando
+histórico global, atalhos, swipes e recuperação.
+O usuário confirmou Reload como reset completo, substituindo a semântica inicial
+de preservar câmera/drafts. `workspace-plan-reset.ts` coordena o comando estrito
+`plan-reset` pelo writer existente. Após a confirmação, limpa calibração/objetos,
+drafts, seleções, display e histórico, reinicia a câmera, recria Paper e reabre
+o painel de calibração. Erro/incerteza/conflito conserva recuperação; GET confere
+resposta perdida sem replay cego. Objetos bloqueados e regras clínicas continuam
+protegidos. O arquivo original e a identidade da imagem não são removidos.
+
+`docs/backend-plan-reset.md` detalha os inputs vazios, recálculo/invalidação,
+revisão clínica DRAFT sem confirmações antigas, auditoria preservada e aceite
+atômico/CAS. As garantias reais dependem do serviço; não houve escrita remota.
+35 testes distintos aprovados em cinco arquivos (13 novos), TypeScript e ESLint
+dos testes aprovados. Backend sintético: integração remota ainda não homologada.
+Aceite visual pendente; Etapa 12 e persistência remota da câmera não iniciadas.
+
+**Atualização de 30/11/2026 — histórico global, Etapa 11 reaberta**
+
+`viewer-history.ts` mantém o cursor único em memória por imagem/contexto.
+`workspace-history.ts` coordena câmera/apresentação, inputs das ferramentas,
+rascunhos parciais, autosave/ACK e restauração com o writer existente. Botões,
+Ctrl/Cmd+Z, Shift+Z/Y e swipes de três dedos usam o mesmo histórico. Nova ação
+corta redo; campos nativos e sessões reservadas preservam seus guards.
+
+`history-restore` é um comando estrito navegador/BFF, com deltas de inputs e
+validação atômica do estado final. O BFF usa GET/PUT existentes e CAS, sem
+restaurar revisão, medidas, simulações ou auditoria do passado. O cursor clínico
+só avança após confirmação; recuperação incerta consulta GET. A seleção possível
+do objeto afetado e os passos/vértices incompletos são restaurados localmente.
+Histórico e câmera não persistem em storage nem alteram o viewport remoto.
+
+O handoff do backend está em `docs/backend-history-global.md`; o documento
+`docs/backend-selected-quads.md` foi alinhado com o anexo e com o OpenAPI público.
+`selectedQuads` falta no schema publicado; `tplo:null` já é aceito pelo contrato.
+Round-trip, CAS/atomicidade e recálculo reais ainda dependem da equipe de backend.
+Validação: 94 testes distintos aprovados em nove arquivos (19 novos),
+TypeScript e ESLint dos testes sem erros. Na revisão de 01/12/2026, os sete
+cenários antigos de calibração com `initialDistance` foram atualizados para o
+contrato vigente e passaram: calibração isolada, objetos preservados e distância
+somente como rascunho local até seu comando explícito. Evidências e validação em
+`docs/calibration-vpop-review-2026-12-01.md`.
+Os testes locais usam transporte sintético e Paper headless; o aceite visual
+permanece com o usuário. R20 mantém somente exclusão explícita.
+
+Depois de todas as etapas, voltar ao checklist de persistência remota em 6.2
+do plano. Etapa 12 não iniciada; não há agendamento automático.
+
+**Atualização de 30/11/2026 — estado, autosave e ciclo de vida, Etapa 10**
+
+O contexto do workspace agora participa da sessão/apresentação da câmera e do
+cache, inclusive quando um store é reutilizado com os mesmos IDs em outro
+contexto. A troca descarta snapshots anteriores e invalida callbacks/observer
+antigos; retomar imagem no mesmo workspace conserva seu enquadramento.
+
+O gate de atividade existente também cobre prévias mantidas pelo teclado nas
+quatro famílias com autosave. A gravação pendente espera a última tecla e recebe
+a geometria final. LINE/Ângulo distinguem exclusão real do lock que também inclui
+o writer: a continuação reconhecida do autosave próprio preserva o ajuste local
+solto antes ou depois do ACK, mantendo uma gravação por vez, revisão, permissão,
+conflito e exclusão protegidos. Writer, schemas e cálculos não foram alterados.
+
+Câmera não cria rascunho nem gravação clínica, e seleção/resultado oficial/ACK
+não redefinem seu enquadramento. Persistência continua em memória conforme 6.2;
+viewport remoto depende das convenções verificáveis de zoom/pan/giro/reflexão.
+`LINE.selectedQuads` e verificação real de imagens/CORS continuam independentes.
+Validação: 59 testes distintos em seis arquivos, sete novos nos harnesses
+existentes; TypeScript, ESLint e auditoria aprovados. Testes offline não cobrem
+renderer nativo/DPR/dispositivos/fluidez nem aceite visual. Etapa 11 não iniciada.
+
+**Atualização de 28/11/2026 — controles e atalhos contextuais, Etapa 9**
+
+A barra existente ganhou dial de rotação visual e mão reversível como override.
+Todos os controles usam a apresentação/câmera comum; zoom contínuo, fit, cena
+Paper única e gates de gestos permanecem. O dial acompanha 0° no topo/90° à
+direita, aceita mouse/toque/caneta e setas de 1°, com valor acessível pt-BR/en.
+
+No quadro, setas usam 5 pixels de tela pela inversa da câmera, inclusive com
+zoom, giro e reflexão. Movem o alvo editável ou o centro da câmera sem seleção;
+seleção sem permissão não vira pan. Vírgula/ponto usam 1°: só o modo clínico
+TPLO habilitado recebe rotação do fragmento; demais contextos giram a imagem.
+Os comandos numéricos e as setas de rotação clínica anteriores conservam seus
+passos próprios. Os hints foram ajustados à distinção.
+
+Prévia de teclado nas ferramentas confirma uma vez ao soltar a última tecla,
+inclusive fora do quadro; colocação parcial ainda exige Enter. Escape, foco,
+câmera e troca de contexto cancelam a prévia. Campos, menus, composição,
+modificadores e Tab são protegidos. Fit/zoom/gestos encerram o dial, e um callback
+antigo não altera a imagem nova. Nenhum comando de câmera inicia gravação clínica.
+
+Validação: 122 testes distintos em quatro arquivos, 12 casos novos no harness
+existente; revisões repetiram somente casos afetados e não aumentam esse total.
+TypeScript, ESLint dos testes e auditoria aprovados. Sem nova necessidade de
+backend; continuam viewport remoto, `LINE.selectedQuads` e verificação real de
+imagens/CORS conforme a seção 6 do plano. Renderer/DPR/desempenho e aceite visual
+continuam pendentes com o usuário. Etapa 10 não iniciada.
+
+**Atualização de 28/11/2026 — fluxos TPLO na navegação comum, Etapa 8**
+
+Posicionamento do corte, contorno parcial, edição de origem/vértices e rotação
+clínica foram conferidos sob giro, zoom e reflexão da câmera existente. Corrigidos
+o gate do centro parcialmente colocado, a distinção entre corpo do fragmento e
+alça, o respeito a `originEditable` e a região de bloqueio de uma alça de rotação
+invisível/desabilitada. A alça clínica habilitada continua operável fora da imagem,
+dentro do viewport, sem inverter seu sinal por refletir ou girar a câmera.
+
+Navegação preserva pontos parciais e não confirma comandos clínicos. Matriz clínica,
+contornos fora da imagem, fonte `official/preview`, textura filtrada/cache e ações
+HTML projetadas permanecem na mesma cena. Nenhum renderer ou cálculo novo.
+Conservados raios/limiares TPLO, máximo de 500 vértices, revisão/permissões,
+confirmação e writer; os raios 20/100 das medidas não foram generalizados ao TPLO.
+
+Validação: 125 testes selecionados em quatro arquivos, seis casos novos no harness
+existente; dois casos ampliados na revisão final foram repetidos separadamente,
+sem somar ao total. Excluídos os testes de parâmetros/tabelas intactos do plano
+específico TPLO. TypeScript, ESLint do teste e auditoria aprovados. Sem nova
+necessidade comprovada de backend. Renderer/DPR/CORS reais e aceite visual dos
+fluxos TPLO permanecem com o usuário, conforme o plano. Etapa 9 não iniciada.
+
+**Atualização de 28/11/2026 — câmera multitoque, Etapa 7**
+
+Dois ponteiros combinam pan, pinça e rotação visual por `ViewerMultitouchController`,
+na câmera/store e cena Paper existentes. O Manager mantém a configuração estudada;
+não há input, listener, renderer ou RAF paralelo. Um comando atômico compõe
+escala/giro relativos e centro compensado, usando a câmera atual ao formar a dupla.
+Eventos de início capturam bases; reconhecedores simultâneos não duplicam deltas.
+
+Gates distinguem fundo, seleção, alça e precisão, inclusive no Android. Três/quatro
+ponteiros permanecem reservados, sem undo/redo. Retirar um dedo consolida a última
+câmera e não retoma edição; outra dupla rebaseia sem salto. Criação parcial mantém
+pontos e método. Fit e zoom explícito assumem o controle, cancelando a sessão;
+resize/contexto/blur/desmontagem também encerram a operação. A atividade de
+ponteiro existente mantém ações flutuantes recolhidas e os guards do autosave
+até todos soltarem. A rotação aqui é
+somente da câmera; resultados e rotação clínica TPLO não mudaram.
+
+Validação: 133 testes relevantes em seis arquivos, oito casos novos nos harnesses
+existentes; revisão final repetiu os oito casos da etapa e dez regressões de
+edição/atividade afetadas, sem somá-los novamente. TypeScript/ESLint e preservação
+da árvore aprovados. Sem backend ou
+dependências novos. Verificação visual/dispositivos, particularmente M07/M08 e
+Android real, permanece com o usuário; testes locais não comprovam sensor/DPR/FPS.
+Renderer/CORS reais e demais pendências continuam no plano. Etapa 8 não iniciada.
+
+**Atualização de 28/11/2026 — adaptadores de edição precisa, Etapa 6**
+
+Calibração, Distância, Ângulo, Círculo e TPA compartilham `ViewerToolGesture` para
+distinguir clique de movimento bruto e confirmar a posição exata do release.
+Os adaptadores reutilizam suas geometrias/offsets e os canais de rascunho; a
+arbitragem contextual existente escolhe o dono. Nenhum input, RAF ou writer novo.
+Ângulo/Círculo/TPA passam a confirmar ajustes menores que 4 px, sem alterar os
+gates de criação/colocação ou antecipar TPLO, multitoque ou novos atalhos.
+
+Alças dessas famílias alternam precisão 20/100 CSS px, na mesma cena Paper.
+Ângulo preserva o vértice; Círculo mantém centro/borda e diferencia alça de
+contorno; TPA mantém quatro pontos e o movimento independente de seus dois eixos.
+Os valores LBL 12/30 não se aplicam ao TPA. Alças sobrepostas preferem o ponto
+mais próximo. Troca de alvo/sessão, permissão ou modo limpa precisão; ACK de
+salvamento próprio não redefine gesto ou câmera. Pointer/viewport activity
+continuam ligados ao autosave existente; resultados oficiais permanecem no backend.
+
+Validação focada: 90 testes selecionados em seis arquivos, sendo oito casos novos
+no harness existente, mais TypeScript e ESLint do teste alterado. Não foram
+repetidas suítes de raster/máscaras/backend intactos nem criados testes que
+espelham o novo controlador. Backend, contratos, dependências e alterações
+locais alheias foram preservados. Aceite visual/renderer real/CORS permanecem
+pendentes conforme o plano; próxima implementação é a Etapa 7, só quando solicitada.
+
+**Atualização de 28/11/2026 — cena única definitiva, Etapa 5C**
+
+Radiografia, composição TPLO e todos os desenhos clínicos usam um único
+PaperScope/Project/View e canvas por superfície. Foram retirados 18 componentes
+DOM/SVG substituídos, a interface gráfica genérica e a projeção CSS do contêiner
+antigo. Entradas gráficas são snapshots tipados; cena resolve alvos/pais e
+mantém tolerâncias. Controles, formulários, status e ações flutuantes são HTML.
+
+Motor indisponível bloqueia a superfície e oferece recuperação acessível,
+preservando câmera e rascunhos. Retry recria somente a cena; gestos interrompidos
+não confirmam geometria. Primeira imagem sem frame também bloqueia edição;
+renovação compatível conserva o último frame. Descarte cancela recursos e
+assinaturas, sem outro editor gráfico. Comandos, resultados oficiais e writer
+continuam nos módulos anteriores; adaptadores da Etapa 6 não foram antecipados.
+
+Validação: 219 testes em quatorze arquivos, quatro cenários gráficos migrados de
+calibração, TypeScript e ESLint dos testes/helpers alterados aprovados. O restante
+da suíte histórica ampla de calibração ainda requer migração de expectativas
+antigas; não é anunciado aprovado. Perfil headless de 100 linhas confirma retenção
+de itens e descarte; não comprova FPS, pixels nativos ou DPR. Renderer real,
+antialiasing, desempenho com prévias reais e entrega/CORS permanecem pendentes,
+conforme [plano de navegação](../../../../../docs/viewer-navigation-gestures-implementation-plan.md).
+Não houve nova dependência ou alteração de backend. Aceite visual permanece com
+o usuário. A próxima implementação é a Etapa 6, somente quando solicitada.
+
+Os registros abaixo descrevem a evolução anterior; referências históricas a
+fallbacks e componentes retirados não representam caminhos ativos após a 5C.
+
+**Atualização de 28/11/2026 — composição e gráficos TPLO, Etapa 5B**
+
+TPLO agora usa a mesma cena Paper da radiografia e das medidas. O asset filtrado
+da 5A fornece origem com a região retirada e fragmento recortado; as partes são
+preparadas fora da tela e reutilizadas quando só a matriz clínica muda. O Raster
+do fragmento recebe essa matriz antes da câmera, inclusive fora dos bounds da
+imagem. Pan/zoom não refazem máscaras nem solicitam outra imagem.
+
+O workspace fornece `TploOverlayData` em vez de produzir SVG. `PaperTploLayer`
+mantém corte, contornos salvos/ativos, fragmento parcial, vértices, rótulos,
+cursores e alça de rotação, com estilos e regras de picking existentes. Ações
+flutuantes e controles continuam HTML. Falha da composição preserva o raster
+inteiro e oferece recuperação; dados oficiais, comandos, tabela e writer não mudam.
+
+Na entrega da 5B, os fallbacks gráficos e a interface genérica ainda permaneciam
+para retirada na 5C, que já a concluiu; o produtor TPLO estava migrado. Os 211 testes
+locais em quatorze arquivos verificam geometria/estado e amostras de pixels em
+modelo controlado. Renderer real, antialiasing, dispositivos e CORS implantado
+continuam pendentes de validação, conforme o plano único de navegação.
+
+**Atualização de 28/11/2026 — host gráfico e Raster, Etapa 5A**
+
+A superfície útil agora mantém a mesma cena Paper mesmo sem ferramenta
+selecionada. Nos fluxos sem TPLO, `PaperRasterLayer` desenha a radiografia atrás
+das medidas, na matriz original, fora do picking clínico. `ViewerRasterAsset`
+carrega/decode a prévia com CORS anônimo e processa brilho/contraste/inversão
+somente em seus pixels, com cache independente da câmera. Imagem e medidas
+usam o mesmo PaperScope/Project/View, a câmera e a fila de RAF já existentes.
+Renovação da URL não desmonta a cena nem cancela a interação da mesma matriz;
+falha com frame compatível conserva a imagem e oferece recuperação.
+
+Na entrega da 5A, TPLO ativo, simulação ou overlays TPLO salvos conservavam
+temporariamente a composição DOM/SVG exclusiva, sem raster duplicado na cena.
+Falha de Canvas/import também conservava o fallback anterior; erro de pixels/CORS usa
+erro/retry. A migração TPLO e a retirada desses caminhos estão nas etapas
+5B/5C do [plano de navegação](../../../../../docs/viewer-navigation-gestures-implementation-plan.md).
+Controles continuam HTML. Resultados oficiais, contratos e writer não mudam;
+aceite visual/renderer real e compatibilidade da URL implantada permanecem
+pendentes, sem verificação remota ou ganho de desempenho presumido.
+
+**Atualização de 28/11/2026 — câmera, reconhecimento e navegação contextual, etapas 2–5**
+
+`viewer-camera` e `viewer-camera-store` agora alimentam o visualizador por
+`useViewerCamera` e `ViewerCameraPresentation`. A imagem, textura TPLO e SVG
+usam a mesma matriz aplicada ao Paper. Pan é agrupado por frame; React acompanha
+a consolidação, sem comandar cada movimento. A inversa da câmera converte
+entrada para o espaço original e os adaptadores conservam suas tolerâncias.
+Rótulos compensam rotação/reflexão, e ações flutuantes continuam em pixels de tela.
+
+O store local pertence à página do workspace e conserva snapshots por imagem
+durante a sessão. Resize conserva a pose; Restaurar enquadramento recalcula fit
+com a margem atual de 24 px. Pan contextual e seleção estão conectados desde a Etapa 5.
+`useViewerNavigation` e `ViewerGestureManager` carregam Hammer 2.0.8 apenas no
+cliente, com os sete reconhecedores explícitos da referência, sessões locais e
+arbitragem do Pointer preciso. Segundo dedo cancela prévia transitória sem
+gravar; edição só retorna após todos os dedos soltos e novo início. Import tardio,
+Strict Mode, timers, capturas e estilos possuídos têm limpeza controlada.
+`ViewerZoomController` conecta wheel, pressão de botões/teclas +/- e doubletap
+à mesma câmera. Wheel agrupa o último delta em 25 ms/maxWait 25, anima por RAF,
+para em 100 ms e consolida após outros 500 ms. Botões/teclas usam fatores
+1.02/0.98 e round2; doubletap usa ×1.2 com clamp e filtros de alvo/criação.
+Limites e overshoot seguem cada origem; percentual continua relativo ao fit.
+O caminho de 25%/0.5–4 foi removido. Animação e apresentação compartilham uma
+única fila de RAF; escala/percentual acompanham frames, sem gravação clínica.
+`ViewerContextController` captura o alvo inicial e coordena pan/tap. Fundo e
+alvo não selecionado navegam conforme os gates, com rebase no `panstart`, após
+>5 CSS pixels; não acrescenta delta no fim. Alvo selecionado conserva edição
+permitida e eventos clínicos subpixel. Tap seleciona imediatamente; fundo pede
+deseleção aos guards existentes. Chrome secundário alterna após 300 ms apenas
+no desktop, com cancelamento no doubletap. Ações essenciais permanecem acessíveis.
+No Android, seleção bloqueia pan contextual; a mão é override explícito,
+também em leitura, sem autorizar escrita clínica. Criação parcial conserva
+seu dono. Pinça/rotação de câmera e histórico ficam nas etapas 7/11.
+O fallback por Pointer é exclusivo durante carga/falha do Manager. Perda intencional de captura durante a transferência para
+zoom não cancela a câmera nova; perdas involuntárias continuam encerrando a sessão.
+Resultados oficiais continuam no backend. A integração visual posterior de
+30/11/2026 está descrita abaixo e no
+[plano de navegação](../../../../../docs/viewer-navigation-gestures-implementation-plan.md).
+Verificações técnicas não representam aceite visual: a comparação fica com o usuário.
+
+**Atualização de 30/11/2026 — persistência visual por imagem**
+
+O OpenAPI canônico e os tipos usam a publicação `407339c`. `viewer_state` tem
+schema estrito, é opcional/anulável e permanece preservado por todas as gravações
+clínicas. O comando interno `viewer-state-set` altera apenas esse campo pelo
+BFF e pelo mesmo writer/revisão do plano. A câmera usa pixels originais e escala
+CSS absoluta; a restauração não aplica fit ou reflexão novamente. Filtros também
+funcionam com `camera: null`, sem inventar dimensões originais a partir da prévia.
+
+`WorkspaceViewerState` concentra hidratação, intenção consolidada, confirmação,
+conflitos e recuperação. Movimento por frame não envia requisições. Salvar,
+navegação controlada, blur e timer de 300.000 ms pedem flush da mesma fila;
+controles/gestos ativos e drafts clínicos adiam a escrita. Resize não cria uma
+intenção. A leitura inicial não grava defaults, e GET/ACK não substituem a pose
+ativa. Uma intenção nova sobrevive ao ACK de uma anterior.
+
+O writer conserva uma assinatura local dos demais campos para não confirmar uma
+escrita visual que alterou clínica/resultados/revisão indevidamente, inclusive
+no GET de recuperação. Um editor comprovadamente limpo acompanha apenas a revisão
+do próprio ACK visual; geometria, seleção e rascunhos alterados ficam intactos.
+Conflito exige decisão explícita. O controle de visualização informa pendência e
+permite salvar, conferir, repetir falha definitiva ou adotar o estado salvo.
+
+Reload grava `viewer_state: null`, suspende a fila e elimina intenções antigas
+ao confirmar. Desmontagem, troca de organização/matriz e exclusão invalidam
+callbacks. `beforeunload` é somente tentativa: confirmar o salvamento antes do
+F5 se houver pendência. A qualidade/enquadramento do JPG continua adiada em 6.5.
+
 O menu de edição no quadro usa `ViewerMeasurementCard`, compartilhado por
 Distância, Ângulo e círculos anteriores. O card escuro de 224px reúne cabeçalho
 com exclusão, valor em tempo real, modos aplicáveis, ajustes com rótulos e
@@ -302,8 +610,52 @@ sem duplicar referências ou inicializá-las pela calibração. Seleção não c
 como alteração clínica; somente os quatro pontos completos formam um comando.
 O hook compartilha locks, bloqueia revisão antiga sem rebase, conserva os ajustes
 até descarte explícito e protege ações com geração/contexto/query capturados.
-Não há autosave. O workspace inclui os ajustes locais na saída e fecha o editor
-limpo antes de calibrar.
+O workspace inclui os ajustes locais na saída e fecha o editor limpo antes de
+calibrar. O fluxo atual de autosave está descrito na atualização abaixo.
+
+**Atualização de 27/11/2026 — TPA na cena Paper compartilhada**
+
+`PaperLandmarksLayer` mantém as duas linhas e os quatro pontos na mesma
+`PaperScope` e câmera de Distância/Ângulo/Círculo. Platô e eixo mecânico têm
+caminhos retidos; as alças abertas usam raio de 20 pixels de tela e traço de
+2 pixels, conforme o padrão de `MeasuringLine` estudado. Valores, numeração,
+posicionamento parcial e rascunho usam um layout comum ao Paper e ao fallback
+SVG, sem desenho duplicado após a inicialização do Canvas. O texto compensa
+o espelhamento e a numeração anatômica permanece 1–4.
+
+A seleção de pontos e linhas consulta a geometria Paper. Arrastar uma linha
+move somente seu par de pontos; o outro eixo permanece intacto. O movimento do
+conjunto completo pelo alvo de teclado é preservado. Pegar uma alça fora do
+centro conserva o deslocamento inicial, evitando salto do ponto para o cursor.
+O arraste atualiza a prévia no máximo uma vez por frame e confirma a posição
+exata do pointer-up; cancelamento, blur e troca de contexto descartam frames
+pendentes. Zoom, pan e coordenadas persistidas continuam independentes.
+
+O TPA agora usa `useMeasurementAutosave`: após completar os quatro pontos,
+alterações locais são gravadas pelo writer comum, 500 ms após sair do quadro;
+voltar ao quadro cancela o disparo pendente. Blur/ocultação solicitam flush e
+a navegação aguarda a confirmação. A interação pode continuar durante uma
+gravação própria; `landmarks-autosave` avança somente a revisão reconhecida
+e mantém os pontos mais recentes, o método, a sessão e o ponto ativo.
+Erros/incerteza/conflito pausam o autosave e mantêm a recuperação explícita.
+Não há aviso de salvamento no fluxo normal nem confirmação check/X após uma
+geometria completa entrar no autosave. Remoção continua explícita e confirmada.
+
+O comando continua `landmarks-set`, com `baseRevision` e o conjunto completo
+em `landmarks`; o domínio persistido continua `document.tplo_landmarks`.
+Sessão, sequência e agendamento ficam apenas no rascunho do frontend. A prévia
+continua separada do TPA oficial do backend; nenhuma fórmula, método ou regra
+de disponibilidade clínica foi substituída. O cruzamento entre os eixos não
+vira um TPA genérico selecionável por quadrantes. Não há nova exigência de API.
+
+A referência convencional usa duas linhas de medida, como descrito em
+[How to Plan a TPLO in VPOP PRO](https://vpop-pro.com/how-to-plan-a-tplo-in-vpop-pro/).
+A `LBLTool` do bundle fornecido tem dez pontos e restrições de planejamento;
+essas relações, ângulos-alvo e ligação com corte ficam fora desta migração.
+
+Validação: TypeScript e seis testes locais de Paper/arraste/layout/autosave,
+incluindo resposta atrasada no writer real com transporte sintético. Sem
+chamadas ao backend real e sem testes visuais. O aceite visual fica com o usuário.
 
 A etapa 5 prepara o canal `landmarks` de `ViewerEditor` para o conjunto completo,
 sem UUID nem marcador de calibração. `landmarks-geometry` converte os quatro pontos
@@ -420,15 +772,15 @@ publicações tardias do writer; desmontar o hook invalida seus métodos de edi�
 Ferramentas permanece aberto durante gravação/conferência de distância, com
 o bloqueio de navegação direcionado ao owner correto.
 O visualizador recebe um único `ViewerEditor` (nenhum/calibração/distância),
-com geometria de interação em `viewer-marker-interaction.ts` e desenho do
-editor em `viewer-editor-overlay.tsx`. `image-point-space.ts` compartilha a
-conversão normalizada ↔ matriz original com a calibração. `renderOverlay`
-recebe dimensões originais, escala e espelhamento para camadas passivas.
+com geometria de interação em `viewer-marker-interaction.ts` e desenho na cena
+Paper. `image-point-space.ts` compartilha a conversão normalizada ↔ matriz
+original com a calibração. Snapshots tipados fornecem camadas passivas; a cena
+usa a câmera comum, sem produtor gráfico genérico.
 Trocar editor/alvo ou desmontar libera a captura do gesto.
 `distance-result.ts` seleciona somente `LINE` e exige resultado oficial finito,
-positivo, em mm e vinculado à calibração atual. `distance-overlay.tsx` e o painel
-exibem medidas salvas com duas casas decimais no locale ativo; positivos abaixo
-de 0,01 mm usam `< 0,01 mm`. Dados persistidos não são arredondados. Resultado
+positivo, em mm e vinculado à calibração atual. `PaperDistanceLayer` e o painel
+exibem o formato de medição atual no locale ativo. A formatação não transforma
+o valor oficial do backend. Dados persistidos não são arredondados. Resultado
 ausente/inválido/antigo ou leitura falha preserva a linha com valor indisponível.
 O overlay usa a matriz original e tamanhos visuais constantes. O valor acompanha
 o ângulo da linha, permanece legível ao inverter os pontos/espelhar e fica ao lado
@@ -481,6 +833,25 @@ As barras compartilham fundo e botões via `viewer-toolbar.tsx`; os tooltips fic
 dentro do visualizador para funcionar em fullscreen. X/check usam a variante
 compacta de 28 px, com ícones de 14 px. Nomes e
 estados permanecem acessíveis, com textos de ajuda apenas para leitores de tela.
+
+A barra superior usa `viewer-top-toolbar.tsx`: ferramenta atual com seta para
+alternar seleção/ajuste e movimentação, seguida de download, Reload e tela cheia.
+O menu abre dentro do visualizador para funcionar em fullscreen e aceita teclado.
+Ícones de 16 px, botões de 32 px e agrupamento seguem o HTML fornecido pelo usuário,
+com tamanho reduzido a pedido dele. Seleção e seta usam os SVGs enviados; as ações
+usam traço de 1,5 no viewBox, sem o override anterior de 1 que enfraquecia as linhas.
+O estado ativo usa `--case-progress-label-active`, como brilho/contraste. O CSS
+privado do exemplo não foi fornecido.
+O badge persistente no canto inferior esquerdo foi removido a pedido do usuário;
+as dicas dos botões e as instruções acessíveis da superfície permanecem.
+
+O download em JPG copia somente o canvas visível para uma imagem com fundo opaco,
+incluindo radiografia, marcações e ajustes locais. Mantém o enquadramento e a
+resolução atual do canvas, sem incluir menus ou prometer a resolução do arquivo
+original. Não grava o plano nem chama exportação remota. A câmera é sincronizada
+antes da captura; erros são apresentados e uma conclusão tardia após troca de
+imagem/contexto ou desmontagem é ignorada. Reload mantém o reset completo.
+
 `useImageDistance.submit`
 monta o comando fresco e bloqueia duplo clique, edição e descarte imediatamente;
 `use-distance-save-actions.ts`, montado no workspace, concentra Sonner e retorno
@@ -547,10 +918,54 @@ retoma a distância identificada ou mostra a lista para seleção. Recalibrar
 mantém os pontos de todas as linhas e o backend devolve seus valores atualizados.
 
 Uma linha salva abre em edição limpa, com valor oficial visível sobre ela.
-Enquanto não houver ajuste, `DistanceOverlay` mostra seu rótulo sem duplicar a
+Enquanto não houver ajuste, a cena Paper mostra seu rótulo sem duplicar a
 geometria do editor. Arraste e teclado mostram uma prévia dinâmica na linha e
 no valor abaixo de Distância; cancelar o gesto restaura a geometria e o valor
 anterior. A prévia não altera o plano, o rascunho antes do pointerup ou o payload.
+As distâncias salvas, os valores sobre a imagem e as marcações de cruzamento
+usam a mesma `PaperScope` do editor ativo. `PaperDistanceLayer` mantém objetos
+`Path`, `Shape` e `PointText` por ID, atualiza sua apresentação e remove os que
+deixam de existir. O layout dos valores continua evitando sobreposições,
+priorizando a linha ativa e compensando zoom e espelhamento. `DistanceOverlay`
+usa esse mesmo layout como fallback durante o carregamento ou sem Canvas.
+A lista acessível e os controles do painel continuam em HTML; os resultados
+confirmados continuam vindo da API; as prévias usam a geometria descrita abaixo.
+
+`PaperMeasurementGeometry` compartilha essa `PaperScope` e retém caminhos não
+inseridos na cena por ID. A prévia usa `Point.getDistance()` entre as pontas na
+matriz original multiplicado por `calibration.result.mm_per_pixel`. Zoom,
+espelhamento e resolução do thumbnail não entram novamente nessa conta. Antes
+de o Paper carregar, permanece o fallback euclidiano equivalente da prévia.
+Comprimentos de Distância e ângulos de cruzamento mostram uma casa decimal;
+o arredondamento não modifica a precisão dos resultados recebidos ou enviados.
+
+Os cruzamentos do editor usam `getCrossings()` e `getIntersections()`, seguindo
+o bundle fornecido da referência. O ângulo vem de `atan2(cross, dot)` dos vetores
+das linhas: quatro quadrantes, alternando ângulo e suplementar, com quadrante 1
+inicial. O painel oferece os quatro setores na disposição 1/4, 3/2; clicar na
+região de 20 px do cruzamento de uma linha selecionada escolhe o setor pelos
+lados das retas, conforme o classificador da referência. Arcos, inclusive de
+90°, são desenhados pelo Paper. Só os pares da linha ativa são recalculados
+durante o gesto. O helper manual de `distance-placement` permanece apenas para
+a ilustração estática da landing page.
+
+A identidade do par usa IDs de domínio ordenados, em vez de IDs transitórios
+dos objetos Paper. As escolhas agora pertencem a `LINE.selectedQuads`, com
+`[{ otherLineId, selected: 1 | 2 | 3 | 4 }]`. O rascunho guarda um patch das
+escolhas pendentes e participa do mesmo autosave da geometria. O BFF mescla o
+patch nas duas linhas e preserva os demais pares no documento completo.
+O ACK verifica ambas as entradas e preserva escolhas mais novas. A exclusão
+limpa referências ao UUID removido nas demais linhas. Alterar apenas o
+quadrante mantém a medida oficial visível; a preferência não é resultado clínico.
+
+O cache local de apresentação deixou de ser a fonte dessas escolhas. A
+persistência remota depende de o backend aceitar, armazenar e devolver o campo;
+se ele for rejeitado ou descartado, a escolha não é confirmada como salva.
+Não foi feita gravação remota nesta etapa. O contrato publicado ainda precisa
+ser conferido/atualizado pela equipe de backend, sem pressupor alteração no banco.
+A especificação está em [Persistência dos quadrantes](../../../../../docs/backend-selected-quads.md),
+com rotas, exemplo JSON, regras de validação e critérios de aceite.
+
 O resultado oficial recebido ao salvar substitui a prévia. Revisão divergente,
 falha de leitura, escala/dimensões ausentes ou geometria inválida não geram uma
 estimativa. Editar a distância preserva a escala. Handoff e foco
@@ -564,11 +979,62 @@ O visualizador mostra o ângulo dos
 pares que se cruzam dentro dos segmentos, inclusive entre linhas salvas. Ao
 ajustar uma linha, seus cruzamentos acompanham o gesto. O painel identifica
 cada par e mantém os valores mesmo quando os rótulos não cabem na imagem.
-Soltar uma alça ou mover o corpo grava os pontos do ajuste. Ajustes por teclado
-são agrupados após uma pausa de 600 ms. O writer usa o mesmo comando de
-`LINE` e a revisão confirmada. Falhas, conflitos e respostas incertas usam
-as ações de recuperação. A exclusão continua com confirmação.
+`LocalMarkerScene` mantém a geometria exibida durante e depois do arraste.
+O Paper assina essa cena diretamente. Soltar a alça confirma a posição local
+sem apagar o desenho para reler uma versão anterior do cache. A sessão muda
+quando outro editor é aberto, não a cada mudança dos pontos. Uma sequência
+local monotônica impede reaplicar geometria de uma renderização anterior.
+O arraste reúne eventos de ponteiro em um único ajuste por frame. A cena Paper
+atualiza os pontos existentes sem reconstruir a câmera, os estilos ou os
+segmentos a cada evento. React observa as transições do gesto; a geometria é
+lida diretamente pelo Paper. Prévia numérica e layout de rótulos usam uma
+transição de prioridade menor. Ao soltar ou cancelar, o frame pendente é
+cancelado; a posição final vem do evento de liberação, sem perder precisão.
+
+Como no fluxo web do bundle de referência, os ajustes alimentam alterações
+locais separadas do transporte. Sair do canvas agenda o envio após 500 ms;
+entrar novamente cancela esse agendamento. Blur e ocultação da página solicitam
+envio imediato, depois da liberação do ponteiro. Navegação interna aguarda a
+confirmação dos ajustes válidos antes de continuar. A fila envia o estado local
+mais recente, com uma única gravação por plano de imagem; o movimento da linha
+não depende de essa gravação terminar. O pedido explícito de uma próxima linha
+após o guia inicial também pode solicitar confirmação para completar o handoff.
+A fila aguarda conectividade antes de capturar o comando; uma queda durante a
+requisição segue o protocolo existente de verificação, sem replay automático.
+
+O rascunho guarda somente no QueryClient a sequência e o prazo de envio; esses
+metadados não entram no payload nem em armazenamento persistente. Uma resposta
+confirmada mantém o editor aberto. Se corresponde à revisão imediatamente
+seguinte e ao comando enviado, a criação vira atualização e a geometria local
+mais recente passa a usar a revisão confirmada. Uma resposta antiga não apaga
+ajustes posteriores. Reabrir o workspace retoma uma fila válida ainda pendente.
+Os snapshots síncronos do plano, recibo e rascunho evitam invalidar um gesto
+apenas porque a própria gravação foi confirmada durante o arraste.
+
+Leituras em segundo plano não impedem ajustes locais de um editor de autosave
+na revisão confirmada, mas a próxima gravação espera a leitura terminar.
+Mudança remota de revisão continua exigindo reconciliação; não há rebase sobre
+alterações de terceiros. Falha, conflito ou verificação de resposta incerta
+pausam o autosave e preservam a geometria mais recente para recuperação manual.
+Criação de outra linha, seleção e exclusão continuam respeitando o escritor
+pendente. Os cálculos de medidas, a escala e os resultados oficiais não mudam.
+A exclusão continua com confirmação.
 Arrastar o fundo em modo Marcar não redesenha uma linha posicionada.
+Em linhas existentes, movimentos efetivos das alças ou do corpo são mantidos
+ao soltar mesmo abaixo de 4 px de tela. O limiar de 4 px só evita criação
+acidental de um segmento novo; um clique imóvel mantém o controle de precisão.
+
+A cena local e os gatilhos seguem a estrutura observada na referência; o
+contrato remoto é diferente. O VPOP do bundle envia uma cena serializada por
+PUT de radiografia. A interface do navegador com o BFF recebe um comando `LINE`
+por vez, com `baseRevision`. O BFF lê o plano, aplica o comando e envia ao backend
+`PUT /api/v1/images/{image_id}/plan`, com `base_revision` e o `document` completo.
+O backend já recebe o documento do plano e devolve revisão e medidas confirmadas;
+esse documento de domínio é diferente de serializar objetos internos do Paper.
+Agrupar comandos no frontend/BFF não exige, por si só, criar outro endpoint no
+backend. Essa tradução não controla a posição exibida. Fechamento da aba
+continua protegido contra dados pendentes: iniciar
+uma requisição em `beforeunload` não garante sua conclusão pelo navegador.
 
 ## Painéis Arquivos e Imagem — 27/10/2026
 
@@ -715,6 +1181,83 @@ outro armazenamento do navegador. O adapter de desenvolvimento mantém seus
 dados somente em memória e reinicia junto com a aplicação.
 
 ### Ângulo: contrato, transporte e recuperação — 05/11/2026
+
+Atualização gráfica de 26/11/2026: a ferramenta de três pontos usa a mesma
+`PaperScope` de Distância/Calibração. `PaperAngleLayer` retém grupos por UUID,
+com caminhos dos braços, arco e `PointText`; mantém um grupo separado para o
+rascunho ativo e os pontos da criação. Excluir/trocar objetos remove os grupos
+que deixaram de existir. Seleção e detecção das partes consultam os caminhos e
+pontos do Paper em pixels originais, com tolerâncias em pixels de tela.
+Na edição/criação, os braços são contínuos e as alças externas usam o padrão de
+Distância: raio de 20 px na tela, contorno de 2 px e interior aberto. O vértice
+fica como um ponto de raio 3 px e revela a alça de 20 px ao passar o mouse,
+arrastar ou selecionar essa parte para ajuste. Sua área de interação continua
+com 20 px mesmo quando o círculo está oculto. Durante a criação, o vértice já
+fixado fica discreto e o cursor do próximo ponto mantém o círculo. As constantes
+de raio/traço são compartilhadas com o marcador de Distância/Calibração. O hit
+test acompanha o raio e o arraste preserva o deslocamento do clique dentro da
+alça, evitando salto para o cursor. O fallback SVG acompanha esse padrão.
+Os controles HTML/atalhos permanecem acessíveis. Zoom/pan/espelhamento usam a
+câmera comum; o texto compensa a reflexão.
+
+`layoutAngleOverlay` é a apresentação compartilhada com o SVG de fallback,
+usado durante o carregamento do Paper ou quando Canvas está indisponível.
+O Paper constrói o arco por pontos (`arcTo`), sem interpretar strings de SVG.
+A prévia numérica `angleDegreesPreview`, as casas decimais e os resultados
+oficiais continuam os atuais. A decoração usa agora os vetores dos braços em
+pixels originais: arco circular de raio 20 px na tela, traço de 2 px e fundo
+circular sem contorno com opacidade 0,1. Não usa mais a elipse produzida ao
+escalar os eixos normalizados separadamente nem reduz o raio conforme os braços.
+O rótulo fica fora do círculo, na bissetriz visual, limitado às bordas da imagem.
+O fallback SVG acompanha a geometria do Paper. Nos cruzamentos de Distância,
+o fundo circular aparece nos pares que incluem a linha selecionada; as linhas
+que atravessam esse fundo delimitam visualmente os quatro quadrantes.
+
+Há uma diferença matemática ainda a alinhar: a prévia numérica atual de
+`ANGLE` usa vetores normalizados (x/largura, y/altura), enquanto a abertura
+visual e os cruzamentos entre linhas usam pixels. Guardar pontos normalizados
+é apropriado; calcular o ângulo diretamente nesses eixos equivale a deformar
+a imagem para um quadrado. Exemplo: numa imagem 2000 × 1000, uma diagonal de
+200 px por 100 px tem inclinação 26,565° em relação à horizontal; seus deltas
+normalizados são ambos 0,1, produzindo 45° se usados diretamente na conta.
+O zoom uniforme não muda ângulos nem é a causa dessa diferença.
+
+Esta correção não substitui o número oficial por uma conta gráfica. É possível
+haver diferença entre o valor atual e a abertura real em imagens retangulares.
+Antes de mudar a prévia numérica ou a edição por graus, conferir o cálculo
+efetivo do backend e alinhar frontend/backend ao mesmo espaço métrico, incluindo
+o tratamento de planos antigos. Não se deve inferir a implementação atual do
+servidor apenas dos comentários do frontend. Valores de prévia não entram no
+payload como resultado.
+O contrato de geometria/resultado não foi alterado.
+
+Ângulo agora compartilha `useMeasurementAutosave` com Distância. O terceiro
+ponto válido habilita o autosave; rascunhos incompletos não são enviados e
+mantêm o cancelamento da criação. Ajustes por arraste, setas, controles do painel
+e valor em graus entram no mesmo buffer local. Sair do viewport agenda o envio
+em 500 ms; reentrar cancela o agendamento. Perda de foco/ocultação solicita flush,
+e navegação interna aguarda a confirmação antes de sair quando possível.
+O writer global mantém uma requisição imutável por vez. O menu normal de ✓/×
+foi removido do fluxo automático; recuperação manual permanece em erro,
+incerteza, conflito, leitura inválida ou autosave pausado.
+
+`AngleEditor` guarda sessão, sequência local e agendamento fora do payload.
+`acknowledgeAngleAutosave` avança apenas para a revisão imediatamente seguinte
+com confirmação da geometria enviada, preservando os pontos locais mais recentes.
+Um create confirmado torna-se update sem trocar a sessão. O visualizador não
+cancela o gesto por uma troca de revisão ou pela indisponibilidade temporária
+de seleção durante esse ACK. Erro/conflito pausa o envio automático, mantendo
+o rascunho; verificação consulta o servidor sem repetir uma escrita incerta.
+Não há aviso de sucesso em cada autosave nem texto permanente de salvamento.
+
+No bundle fornecido, `WedgeTool` é uma estrutura semelhante de três pontos,
+com alças, arco Paper e texto; inclui também corte/rotação. Foi usada como
+orientação para organizar os objetos gráficos, não como equivalência de domínio
+ou nova fonte matemática. O ângulo entre linhas da referência continua sendo
+outra ferramenta. O arraste de Ângulo agrupa prévias por frame e confirma a
+posição exata no pointerup; cancela o frame pendente ao cancelar o gesto,
+perder foco, trocar contexto ou desmontar. Validação visual fica a cargo do
+usuário; não foi executada gravação remota nesta migração.
 
 A etapa 1 adiciona `PlanAngleInputSchema`, os comandos estritos create/update/delete
 e seu merge/reconhecimento puros em `image-plan-command.schema.ts`. A leitura
@@ -893,6 +1436,56 @@ gravação na API; a validação funcional continua manual.
 Veja o [plano de Ângulo](../../../../../docs/angle-tool-implementation-plan.md).
 
 ### Círculo — contrato e transporte de 06/11/2026
+
+Atualização de 27/11/2026 — migração para Paper: `PaperCircleLayer` compartilha
+a `PaperScope` e a câmera com Distância/Ângulo/Calibração. Mantém objetos por
+UUID para contorno, guia, alças e `PointText`, além do grupo de criação/edição.
+`layoutCircleOverlay` fornece a apresentação comum com o SVG de fallback durante
+carregamento ou indisponibilidade de Canvas. IDs ambíguos permanecem desenhados
+separadamente, sem permitir seleção/prévia atribuída ao objeto errado.
+
+A criação continua em dois pontos, centro e borda. O contorno é contínuo e
+circular em pixels originais, inclusive em matrizes retangulares; as alças
+abertas têm raio 20 px e traço 2 px na tela, com tamanho independente do zoom.
+Uma guia radial discreta identifica o centro e a borda durante o ajuste.
+Selecionar/mover/redimensionar consulta a geometria Paper. O arraste conserva
+o deslocamento do clique na alça; ao pegar a circunferência longe da alça,
+conserva o desvio radial inicial. Teclado, espelhamento e limites do contrato
+continuam usando as mesmas coordenadas originais/normalizadas do editor.
+Prévia por ponteiro é agrupada por frame; pointerup confirma a posição final,
+e cancelamento/troca de contexto/blur descarta o frame pendente.
+
+`useMeasurementAutosave` atende agora LINE, ANGLE e CIRCLE. Apenas centro e
+borda completos/válidos entram no autosave; criação incompleta mantém o
+cancelamento. O envio ocorre pelo mesmo writer do plano e seus comandos
+`circle-create`/`circle-update`, sem aviso de sucesso permanente ou ✓/× no
+fluxo normal. Erros, conflito e conferência de resultado incerto mantêm as
+ações de recuperação. Sair do viewport agenda 500 ms e reentrar cancela;
+perda de foco/ocultação solicita flush e navegação interna tenta confirmar
+o rascunho antes de sair. `acknowledgeCircleAutosave` conserva ajustes mais
+novos, sessão e sequência ao confirmar uma revisão anterior. IDs de sessão,
+sequências e timers nunca integram o payload.
+
+Raio, diâmetro e circunferência exibem uma casa decimal; os valores oficiais
+e a geometria persistida mantêm sua precisão. A prévia usa a distância entre
+centro/borda na matriz original e o `mm_per_pixel` confirmado. O backend segue
+como única fonte dos resultados oficiais e do fator de calibração.
+
+Diferenças de domínio em relação ao bundle fornecido: o círculo da referência
+é uma apresentação `showRadius` da `MeasuringLine`, com raio/diâmetro; nosso
+contrato publicado possui um objeto `CIRCLE` próprio, com `center`/`edge`.
+Essa representação foi preservada, sem transformar o objeto em LINE nem pedir
+novo endpoint/campo de geometria no backend. A escolha de exibição entre
+raio/diâmetro/circunferência continua em `circleMeasures` no cache local de
+apresentação, como já ocorria antes da migração. Para também recuperá-la após
+recarregar/em outro dispositivo, será necessário publicar metadado de
+apresentação por CIRCLE na API; ele não foi acrescentado silenciosamente ao
+contrato nesta etapa. A referência persiste `showRadius` nos dados da linha.
+A pendência anterior de persistir `selectedQuads` é independente de CIRCLE.
+
+Validação desta migração: checagem de tipos e revisão estática; o aceite visual
+fica a cargo do usuário. Nenhuma gravação remota ou alteração de backend foi
+executada nesta etapa.
 
 O contrato publicado usa centro e borda normalizados, raio positivo e resultado
 em raio, diâmetro e circunferência em mm, derivado das dimensões originais e da

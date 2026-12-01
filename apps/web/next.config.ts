@@ -20,6 +20,9 @@ const nextConfig: NextConfig = {
   },
   output: isStandaloneBuild ? "standalone" : undefined,
   transpilePackages: ["@vetorthoplan/api-client"],
+  // Paper's optional Node adapter imports jsdom internals. The renderer is client-only;
+  // keep the package external to the server bundle so those adapters are not compiled.
+  serverExternalPackages: ["paper"],
   devIndicators: false,
   experimental: {
     serverActions: {

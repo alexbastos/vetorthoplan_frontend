@@ -9,7 +9,11 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 } })
 const editor = await import("../src/features/cases/lib/calibration-editor.ts")
 const { mapClientPointToImage } = await import("../src/features/cases/lib/image-coordinate-map.ts")
+const { createViewerCamera, reduceViewerCamera, getViewerCameraProjection, transformViewerPoint, clientPointToImage } = await import("../src/features/cases/lib/viewer-camera.ts")
+const { viewerCameraInput } = await import("../src/features/cases/lib/viewer-camera-presentation.ts")
+const { rasterPixelMap } = await import("../src/features/cases/lib/viewer-raster-asset.ts")
 const { moveLineMarker } = await import("../src/features/cases/lib/line-marker-interaction.ts")
+const { beginMarkerDrag, markerFromDrag, markerFromKeyboard } = await import("../src/features/cases/lib/viewer-marker-interaction.ts")
 const { circleDiameter, circleFromDiameter, resizeCircleDiameter, hitTestCircleMarker, moveCircleMarker, resizeCircleMarker } = await import("../src/features/cases/lib/circle-marker-interaction.ts")
 const f = imagePlanFixture(), dimensions = { widthPx: 2000, heightPx: 1000 }
 const initial = f.publicPlan(f.initial)
@@ -23,6 +27,41 @@ test("source edges and normalized geometry remain invariant across thumbnail siz
       kind: "REFERENCE_LINE", start: { x: 0, y: 0 }, end: { x: 1, y: 1 },
     })
     assert.deepEqual(mapClientPointToImage(rect.left + rect.width * 0.3, rect.top + rect.height * 0.7, rect, 2000, 1000, 0), { x: 600, y: 700 })
+  }
+})
+
+test("calibration crosses the camera inverse and preview mapping once, preserving original subpixels and inclusive edges", () => {
+  for (const size of [dimensions, { widthPx: 1000, heightPx: 2000 }]) {
+    const originals = [{ x: 0, y: 0 }, { x: size.widthPx, y: size.heightPx }, { x: 123.125, y: 789.375 }]
+    for (const previewScale of [0.2, 0.8]) {
+      const raster = rasterPixelMap(size, size.widthPx * previewScale, size.heightPx * previewScale)
+      assert.equal(raster.scaleX, 1 / previewScale)
+      assert.equal(raster.scaleY, 1 / previewScale)
+      for (const rotation of [-90, 0, 37, 179]) for (const mirrored of [false, true]) for (const zoom of [0.3, 2, 8]) {
+        let camera = createViewerCamera(size, { width: 1048, height: 748 }, { mirrored, pan: { x: 71, y: -33 } })
+        camera = reduceViewerCamera(reduceViewerCamera(camera, { type: "zoom", referenceZoom: zoom }), { type: "rotate", degrees: rotation })
+        const projection = getViewerCameraProjection(camera), origin = { left: 91, top: 53 }
+        const recovered = originals.map(point => {
+          const screen = transformViewerPoint(projection.matrix, point)
+          const original = clientPointToImage(projection, { x: screen.x + origin.left, y: screen.y + origin.top }, origin)
+          const input = viewerCameraInput(camera, original)
+          return mapClientPointToImage(input.point.x, input.point.y, input.rect, size.widthPx, size.heightPx, 0)
+        })
+        for (let i = 0; i < originals.length; i++) {
+          assert.ok(Math.abs(recovered[i].x - originals[i].x) < 1e-9)
+          assert.ok(Math.abs(recovered[i].y - originals[i].y) < 1e-9)
+        }
+        for (const marker of [{ kind: "line", start: recovered[0], end: recovered[2] }, circleFromDiameter(recovered[0], recovered[2])]) {
+          const geometry = editor.markerToGeometry(marker, size)
+          const expected = editor.markerToGeometry(marker.kind === "line"
+            ? { kind: "line", start: originals[0], end: originals[2] } : circleFromDiameter(originals[0], originals[2]), size)
+          for (const key of marker.kind === "line" ? ["start", "end"] : ["center", "edge"]) {
+            assert.ok(Math.abs(geometry[key].x - expected[key].x) < 1e-12)
+            assert.ok(Math.abs(geometry[key].y - expected[key].y) < 1e-12)
+          }
+        }
+      }
+    }
   }
 })
 
@@ -177,11 +216,67 @@ test("partially visible circles keep their opposite endpoint and valid API coord
   }
 })
 
-test("a circle whose full diameter is outside the matrix requires line placement instead of silently changing its scale", () => {
+test("an unrepresentable line conversion keeps the circle and requests repositioning without losing its diameter", () => {
   const circle = editor.editorFromCalibration(2, { kind: "REFERENCE_CIRCLE", center: { x: 0.02, y: 0.5 }, edge: { x: 0.07, y: 0.5 }, known_diameter_mm: 20 })
   const changed = editor.changeEditorMarkerKind(circle, "line", dimensions)
-  assert.equal(changed.geometry, null)
+  assert.equal(changed.kind, "circle")
+  assert.equal(changed.linePlacementRequired, true)
+  assert.deepEqual(changed.geometry, circle.geometry)
   assert.equal(changed.reference, "20")
-  assert.equal(editor.calibrationFromEditor(changed), null)
+  assert.deepEqual(editor.calibrationFromEditor(changed), editor.calibrationFromEditor(circle))
   assert.deepEqual(circle.geometry.center, { x: 0.02, y: 0.5 })
+})
+
+test("circle translation is limited by center and edge on both axes even when the diameter exceeds the matrix", () => {
+  const marker = { kind: "circle", center: { x: 200, y: 100 }, edge: { x: 1800, y: 900 }, radiusPx: Math.hypot(1600, 800) }
+  const origin = { x: 713.25, y: 444.125 }
+  assert.deepEqual(moveCircleMarker(marker, origin, origin, 2000, 1000, 0), marker)
+  for (const [delta, center, edge] of [
+    [{ x: 1.125, y: -0.25 }, { x: 201.125, y: 99.75 }, { x: 1801.125, y: 899.75 }],
+    [{ x: -9000, y: -9000 }, { x: 0, y: 0 }, { x: 1600, y: 800 }],
+    [{ x: 9000, y: 9000 }, { x: 400, y: 200 }, { x: 2000, y: 1000 }],
+  ]) {
+    const moved = moveCircleMarker(marker, origin, { x: origin.x + delta.x, y: origin.y + delta.y }, 2000, 1000, 0)
+    assert.deepEqual(moved.center, center)
+    assert.deepEqual(moved.edge, edge)
+    assert.equal(moved.radiusPx, marker.radiusPx)
+    assert.equal(moved.edge.x - moved.center.x, 1600)
+    assert.equal(moved.edge.y - moved.center.y, 800)
+  }
+  const keyboard = markerFromKeyboard(marker, { key: "ArrowRight", shiftKey: false, altKey: false, delta: { x: 5, y: -2.5 } }, dimensions, 0, true)
+  assert.deepEqual(keyboard.center, { x: 205, y: 97.5 })
+  assert.deepEqual(keyboard.edge, { x: 1805, y: 897.5 })
+})
+
+test("a precision grab on the visible part of an external diameter handle keeps its offset and the opposite endpoint", () => {
+  const marker = { kind: "circle", center: { x: 40, y: 500 }, edge: { x: 140, y: 500 }, radiusPx: 100 }
+  const origin = { x: 0, y: 510 }
+  const drag = beginMarkerDrag(marker, "circle", "start", origin, true)
+  const unchanged = markerFromDrag(drag, origin, dimensions, 0)
+  assert.deepEqual(unchanged, marker)
+  const resized = markerFromDrag(drag, { x: 1.25, y: 509.5 }, dimensions, 0)
+  assert.deepEqual(circleDiameter(resized).start, { x: -58.75, y: 499.5 })
+  assert.deepEqual(resized.edge, marker.edge)
+  assert.deepEqual(resizeCircleDiameter(marker, "start", { x: -1000, y: -1000 }, 2000, 1000, 0).center, { x: 0, y: 0 })
+})
+
+test("a grab on the circle arc preserves the chosen diameter endpoint offset instead of jumping to the pointer", () => {
+  const marker = circleFromDiameter({ x: 600, y: 500 }, { x: 1400, y: 500 })
+  const origin = { x: 1000, y: 900 }
+  const drag = beginMarkerDrag(marker, "circle", "edge", origin, true)
+  assert.deepEqual(markerFromDrag(drag, origin, dimensions, 0), marker)
+  const moved = markerFromDrag(drag, { x: 1001.25, y: 899.5 }, dimensions, 0)
+  assert.deepEqual(circleDiameter(moved).start, { x: 601.25, y: 499.5 })
+  assert.deepEqual(moved.edge, marker.edge)
+})
+
+test("keyboard calibration resizing accepts distinct subpixel endpoints while rejecting a zero-size result", () => {
+  const dimensions = { widthPx: 1000, heightPx: 500 }
+  const line = { kind: "line", start: { x: 500, y: 250 }, end: { x: 500.5, y: 250 } }
+  const circle = circleFromDiameter(line.start, line.end)
+  const resize = (marker, dx) => markerFromKeyboard(marker, { key: "ArrowRight", shiftKey: false, altKey: true, delta: { x: dx, y: 0 } }, dimensions, 0, false)
+  assert.deepEqual(resize(line, 0.125).end, { x: 500.625, y: 250 })
+  assert.equal(resize(circle, 0.125).radiusPx, 0.3125)
+  assert.equal(resize(line, -0.5), null)
+  assert.equal(resize(circle, -0.5), null)
 })

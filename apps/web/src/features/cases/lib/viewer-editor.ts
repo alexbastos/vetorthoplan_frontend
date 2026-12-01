@@ -20,13 +20,13 @@ import { tploPlacementInPixels, type TploPlacement } from "./tplo-placement"
 import type { TploPlacementStep } from "./tplo-editor"
 
 type ViewerTool = "mark" | "pan"
-type ViewerOverlayView = ImageDimensions & { scale: number; mirrored: boolean; activeGesture?: boolean }
+type ViewerOverlayView = ImageDimensions & { scale: number; mirrored: boolean; rotation?: number; activeGesture?: boolean }
 type EditorControls = { editable: boolean; tool: ViewerTool; onToolChange: (tool: ViewerTool) => void }
-type DistancePicking = { lines: readonly DistancePickLine[]; selectedId: string | null; enabled: boolean; onSelect: (id: string) => void }
-type AnglePicking = { angles: readonly AnglePickObject[]; selectedId: string | null; enabled: boolean; onSelect: (id: string) => void }
-type CirclePicking = { circles: readonly CirclePickObject[]; selectedId: string | null; enabled: boolean; onSelect: (id: string) => void }
+type DistancePicking = { lines: readonly DistancePickLine[]; selectedId: string | null; enabled: boolean; onSelect: (id: string) => void; onDeselect?: () => void }
+type AnglePicking = { angles: readonly AnglePickObject[]; selectedId: string | null; enabled: boolean; onSelect: (id: string) => void; onDeselect?: () => void }
+type CirclePicking = { circles: readonly CirclePickObject[]; selectedId: string | null; enabled: boolean; onSelect: (id: string) => void; onDeselect?: () => void }
 type TploPicking = { objects: readonly TploPickObject[]; selectedId: string | null; enabled: boolean;
-  baseRevision: number; contextGeneration: number; onSelect: (id: string) => void }
+  baseRevision: number; contextGeneration: number; onSelect: (id: string) => void; onDeselect?: () => void }
 type ViewerEditor =
   | { kind: "none" }
   | { kind: "distance-select"; picking: DistancePicking }
@@ -42,24 +42,30 @@ type ViewerEditor =
       onKeyboardTargetChange?: (target: TploAdjustmentTarget) => void; onGeometryPreview?: (geometry: TploGeometry | null) => void;
       onGeometryChange: (geometry: TploGeometry, target?: TploAdjustmentTarget) => void })
   | (EditorControls & { kind: "calibration"; marker: CalibrationMarker | null; markerKind: CalibrationMarker["kind"];
+      onPointerActivity?: (active: boolean) => void;
       onMarkerChange: (marker: CalibrationMarker) => void })
   | (EditorControls & { kind: "distance"; id: string; geometry: DistanceGeometry | null; intent?: "create" | "update";
+      sessionKey?: string; geometrySequence?: number; onViewportActivity?: (inside: boolean) => void
       picking?: DistancePicking; keyboardTarget?: DistanceAdjustmentTarget; onKeyboardTargetChange?: (target: DistanceAdjustmentTarget) => void;
       onGeometryPreview?: (geometry: DistanceGeometry | null) => void;
       onPointerActivity?: (active: boolean) => void
       onGeometryChange: (geometry: DistanceGeometry, source: "pointer" | "keyboard") => void })
   | (EditorControls & { kind: "angle"; id: string; baseRevision: number; contextGeneration: number; geometry: AngleGeometry | null;
+      sessionKey?: string; geometrySequence?: number; onPointerActivity?: (active: boolean) => void; onViewportActivity?: (inside: boolean) => void;
       placement?: AnglePlacement; onPlacePoint?: (point: ImagePoint, step: AnglePlacementStep) => void; onPlaceCentered?: () => void;
       picking?: AnglePicking;
       keyboardTarget?: AngleAdjustmentTarget; onKeyboardTargetChange?: (target: AngleAdjustmentTarget) => void;
       onGeometryPreview?: (geometry: AngleGeometry | null) => void;
       onGeometryChange: (geometry: AngleGeometry) => void })
   | (EditorControls & { kind: "circle"; id: string; baseRevision: number; contextGeneration: number; geometry: CircleGeometry | null;
+      sessionKey?: string; geometrySequence?: number; onPointerActivity?: (active: boolean) => void; onViewportActivity?: (inside: boolean) => void;
       placement?: CirclePlacement; onPlacePoint?: (point: ImagePoint, step: CirclePlacementStep) => void; onPlaceCentered?: () => void;
       picking?: CirclePicking; keyboardTarget?: CircleAdjustmentTarget; onKeyboardTargetChange?: (target: CircleAdjustmentTarget) => void;
       onGeometryPreview?: (geometry: CircleGeometry | null) => void;
       onGeometryChange: (geometry: CircleGeometry) => void })
   | (EditorControls & { kind: "landmarks"; baseRevision: number; contextGeneration: number; geometry: LandmarksGeometry | null;
+      onDeselect?: () => void;
+      sessionKey?: string; geometrySequence?: number; onPointerActivity?: (active: boolean) => void; onViewportActivity?: (inside: boolean) => void;
       placement?: LandmarksPlacementState; onPlacePoint?: (point: ImagePoint, name: LandmarksPointName) => void;
       keyboardTarget?: LandmarksAdjustmentTarget; onKeyboardTargetChange?: (target: LandmarksAdjustmentTarget) => void;
       onGeometryPreview?: (geometry: LandmarksGeometry | null) => void;

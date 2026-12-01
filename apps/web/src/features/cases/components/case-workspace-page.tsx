@@ -5,13 +5,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useTranslations } from "next-intl"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "@/lib/notifications"
 
 import { useUnsavedChangesGuard } from "@/components/shared/app-shell/unsaved-changes-guard"
 import { useAppTheme } from "@/components/shared/app-shell/app-theme-provider"
 import { Button } from "@/components/ui/button"
 
+import { clearWorkspaceHistory } from "../lib/workspace-history"
+import { clearWorkspaceViewerState } from "../lib/workspace-viewer-state"
+import { ViewerCameraStore } from "../lib/viewer-camera-store"
 import { useCaseDetail } from "../hooks/use-case-detail"
 import { useCaseIngestions } from "../hooks/use-case-ingestions"
 import { canPreviewCaseImage, caseImageViewerMessage } from "../lib/case-image-state"
@@ -34,6 +37,8 @@ function CaseWorkspacePage({ caseId }: CaseWorkspacePageProps) {
   const tCaseStatus = useTranslations("cases.list.status")
   const router = useRouter()
   const client = useQueryClient()
+  const cameraStore = useMemo(() => new ViewerCameraStore(), [client, caseId])
+  useEffect(() => () => { cameraStore.clear(); clearWorkspaceHistory(client, caseId); clearWorkspaceViewerState(client, caseId) }, [cameraStore, client, caseId])
   const { requestNavigation } = useUnsavedChangesGuard()
   const { resolvedTheme, setPreference } = useAppTheme()
   const query = useCaseDetail(caseId)
@@ -42,6 +47,16 @@ function CaseWorkspacePage({ caseId }: CaseWorkspacePageProps) {
     queryFn: async () => IDLE_CASE_DELETION, enabled: false, initialData: IDLE_CASE_DELETION, gcTime: Infinity })
   const caseLocked = ["deleting", "checking", "uncertain", "deleted"].includes(deletion.phase)
   const { imagesQuery, jobActive } = ingestion
+  const cameraImages = useRef<{ store: ViewerCameraStore; ids: Set<string> }>({ store: cameraStore, ids: new Set() })
+  useEffect(() => {
+    if (!imagesQuery.isSuccess) return
+    const ids = new Set(imagesQuery.data.map(image => image.id))
+    if (cameraImages.current.store === cameraStore) for (const id of cameraImages.current.ids) if (!ids.has(id)) {
+      const key = JSON.stringify([caseId, id])
+      cameraStore.remove({ organizationId: "workspace", caseId: key, imageId: key })
+    }
+    cameraImages.current = { store: cameraStore, ids }
+  }, [imagesQuery.data, imagesQuery.isSuccess, cameraStore, caseId])
   const [activeSection, setActiveSection] = useState<WorkspacePanelSection>("case")
   const [uploadOpen, setUploadOpen] = useState(false)
   const uploadButtonRef = useRef<HTMLButtonElement>(null)
@@ -84,7 +99,8 @@ function CaseWorkspacePage({ caseId }: CaseWorkspacePageProps) {
     setUploadOpen(true)
   }
   const navigate = (action: () => void) => {
-    if (selectedImage && isCalibrationSaveLocked(client, caseId, selectedImage.id)) {
+    if (selectedImage && isCalibrationSaveLocked(client, caseId, selectedImage.id)
+      && imagePlanSaveOwner(client.getQueryData<ImagePlanSaveState>(casesQueryKeys.imagePlanSave(caseId, selectedImage.id))) !== "viewer") {
       const receipt = client.getQueryData<ImagePlanSaveState>(casesQueryKeys.imagePlanSave(caseId, selectedImage.id))
       const section = imagePlanSaveSection(receipt)
       const owner = imagePlanSaveOwner(receipt)
@@ -156,7 +172,7 @@ function CaseWorkspacePage({ caseId }: CaseWorkspacePageProps) {
       </header>
 
       <main className="grid min-h-0 flex-1 grid-cols-1 gap-3 px-3 py-3 sm:px-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:gap-3 lg:px-5">
-        {canShowPreview ? <CaseImageWorkspace {...panelProps} caseLocked={caseLocked} image={selectedImage} key={selectedImage.id} /> : <>
+        {canShowPreview ? <CaseImageWorkspace cameraStore={cameraStore} {...panelProps} caseLocked={caseLocked} image={selectedImage} key={selectedImage.id} /> : <>
           <CaseWorkspacePanel {...panelProps} activeSection={activeSection === "calibration" || activeSection === "tools" ? "images" : activeSection} calibrationAvailable={false} />
           <section className="order-2 flex min-h-[28rem] items-center justify-center overflow-hidden rounded-[var(--radius-token-md)] border border-border bg-[var(--case-viewer-shell)] px-6 text-center text-white lg:col-start-2 lg:row-start-1 lg:min-h-0 lg:order-none">
           <div className="max-w-xs">

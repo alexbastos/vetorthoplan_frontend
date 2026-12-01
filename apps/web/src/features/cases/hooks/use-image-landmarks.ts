@@ -1,15 +1,16 @@
 "use client"
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 
 import { calibrationGeometryIssue } from "../lib/calibration-editor"
-import { isCalibrationSaveLocked, isPlanImageDeleted, type ImagePlanSaveState } from "../lib/calibration-save-state"
+import { IDLE_CALIBRATION_SAVE, isCalibrationSaveLocked, isPlanImageDeleted, type ImagePlanSaveState } from "../lib/calibration-save-state"
+import { acknowledgeLandmarksAutosave, canContinueLandmarksAutosave } from "../lib/landmarks-autosave"
 import { isCaseDeletionLocked } from "../lib/case-deletion"
 import { IDLE_DELETION, type ImageDeletionState } from "../lib/image-deletion"
 import { closeOtherCleanMeasurementEditor, hasOtherImagePlanDraft } from "../lib/image-plan-draft"
 import { imagePlanQueryOptions } from "../lib/image-plan-query-options"
-import { discardPlanEditSave, isImagePlanSaveInFlight, requestPlanEditSave } from "../lib/image-plan-saving"
+import { discardPlanEditSave, isImagePlanSaveInFlight, requestPlanEditSave, subscribeImagePlanSave } from "../lib/image-plan-saving"
 import { changeLandmarksGeometry, landmarksGeometryFromEditor, changeLandmarksPoint, LANDMARK_POINT_NAMES, landmarksCommandFromEditor,
   landmarksEditorFromCommand, landmarksEditorFromPlan, landmarksEditorHasChanges, landmarksEditorMatchesCommand, placeLandmarksPoint, selectLandmarksPoint,
   type LandmarksEditor, type LandmarksPointName } from "../lib/landmarks-editor"
@@ -22,7 +23,7 @@ import { landmarksFromKeyboard, type LandmarksAdjustmentTarget } from "../lib/la
 import { casesQueryKeys as keys } from "./cases-query-keys"
 import { useOtherImagePlanDraft } from "./use-image-plan-drafts"
 import { useLandmarksSaveRecovery } from "./use-landmarks-save-recovery"
-import { useWorkspaceDraft } from "./use-workspace-draft"
+import { useWorkspaceDraft, useWorkspaceSnapshot } from "./use-workspace-draft"
 
 type LandmarksClearCommand = Extract<SaveLandmarksInput, { kind: "landmarks-clear" }>
 
@@ -47,20 +48,33 @@ function useImageLandmarks(image: CaseImage, ready: boolean, caseLocked: boolean
     scope.current = { client, ...identity, draftQuery, available, active: options.active, toolActive: options.toolActive, geometryContext,
       generation: scope.current.generation + 1 }
   }
-  const generation = scope.current.generation
-  const mounted = useRef(false), submitting = useRef(false)
+  const context = scope.current, generation = context.generation
+  const mounted = useRef(false), submitting = useRef<object | null>(null)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const captured = useLandmarksSaveRecovery(image, caseLocked)
   const deletion = useQuery<ImageDeletionState>({ queryKey: keys.imageDeletion(image.caseId, image.id), queryFn: async () => IDLE_DELETION,
     enabled: false, initialData: IDLE_DELETION, gcTime: Infinity }).data
   const deleting = caseLocked || ["deleting", "checking", "uncertain", "deleted"].includes(deletion.phase)
   const planQuery = useQuery(imagePlanQueryOptions(client, identity, { enabled: options.active && image.status === "READY" && !deleting }))
-  const plan = planQuery.data
+  const subscribeWriter = useCallback((notify: () => void) => subscribeImagePlanSave(client,
+    { caseId: image.caseId, imageId: image.id }, notify), [client, image.caseId, image.id])
+  const writerPending = useSyncExternalStore(subscribeWriter, () => isImagePlanSaveInFlight(client, identity), () => false)
+  const plan = useWorkspaceSnapshot<ImagePlan>("image-plan", image.caseId, image.id) ?? undefined
+  const planReceipt = useWorkspaceSnapshot<ImagePlanSaveState>("image-plan-save", image.caseId, image.id) ?? IDLE_CALIBRATION_SAVE
+  const receipt = isLandmarksCommand(planReceipt.edit) ? planReceipt : IDLE_CALIBRATION_SAVE
+  const automatic = useRef<{ owner: object; command: SaveLandmarksInput } | null>(null)
   const otherIntent = useOtherImagePlanDraft(image.caseId, image.id, "landmarks")
-  const editor = draft ?? (captured.active && captured.command ? landmarksEditorFromCommand(captured.command) : null)
+  const localEditor = draft ?? (captured.active && captured.command ? landmarksEditorFromCommand(captured.command) : null)
+  const activeAutomatic = automatic.current?.owner === context ? automatic.current.command
+    : writerPending && ["saving", "saved"].includes(planReceipt.phase) && isLandmarksCommand(planReceipt.edit) ? planReceipt.edit : undefined
+  const continuing = canContinueLandmarksAutosave(localEditor, activeAutomatic, plan, planReceipt)
+  const editor = continuing && localEditor && activeAutomatic && plan && plan.revision !== localEditor.baseRevision
+    ? acknowledgeLandmarksAutosave(localEditor, activeAutomatic, plan) : localEditor
   const issue = calibrationGeometryIssue(image)
-  const save = useMutation({ mutationFn: (input: SaveLandmarksInput) => requestPlanEditSave(client, identity, input), retry: false })
-  const locked = save.isPending || captured.pending || isCalibrationSaveLocked(client, image.caseId, image.id)
+  const save = useMutation({ mutationFn: ({ input, owner }: { input: SaveLandmarksInput; owner: typeof context }) =>
+    requestPlanEditSave(owner.client, owner, input), retry: false, networkMode: "always" })
+  const mutationPending = save.isPending && save.variables?.owner === context
+  const locked = mutationPending || writerPending || captured.pending || isCalibrationSaveLocked(client, image.caseId, image.id)
   const hasChanges = Boolean(editor && landmarksEditorHasChanges(editor, plan))
   const needsRebase = Boolean(editor && plan && editor.baseRevision !== plan.revision)
   const canAccess = options.active && available && !deleting && !locked && !otherIntent
@@ -69,7 +83,10 @@ function useImageLandmarks(image: CaseImage, ready: boolean, caseLocked: boolean
   const canSelect = canAccess && !captured.active
   const canClear = canSelect && options.toolActive && !needsRebase && Boolean(plan?.document.tplo_landmarks)
     && editor?.kind !== "landmarks-clear"
-  const canEdit = canOpen && options.toolActive && !needsRebase && captured.receipt.phase !== "conflict" && editor?.kind !== "landmarks-clear"
+  const canAdjust = options.active && available && options.toolActive && !deleting && !otherIntent && !issue && !needsRebase
+    && Boolean(plan && plan.imageId.toLowerCase() === image.id.toLowerCase()) && !planQuery.isError
+    && (!locked || continuing) && receipt.phase !== "conflict" && editor?.kind !== "landmarks-clear"
+  const canEdit = canAdjust && (!planQuery.isFetching || Boolean(editor?.kind === "landmarks-set" && editor.autosave && !editor.autosave.paused))
   const input = editor && landmarksCommandFromEditor(editor)
   const geometry = editor ? landmarksGeometryFromEditor(editor) : null
   const canSave = canAccess && options.toolActive && !needsRebase && captured.receipt.phase !== "conflict" && hasChanges
@@ -85,23 +102,35 @@ function useImageLandmarks(image: CaseImage, ready: boolean, caseLocked: boolean
   }
   function currentEditor(): LandmarksEditor | null {
     const stored = client.getQueryData<LandmarksEditor | null>(draftKey)
-    if (stored) return stored
+    if (stored) {
+      const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id)) ?? IDLE_CALIBRATION_SAVE
+      const command = automatic.current?.owner === context ? automatic.current.command : isLandmarksCommand(receipt.edit) ? receipt.edit : undefined
+      const current = client.getQueryData<ImagePlan>(planKey)
+      return command && current && stored.baseRevision !== current.revision && canContinueLandmarksAutosave(stored, command, current, receipt)
+        ? acknowledgeLandmarksAutosave(stored, command, current) : stored
+    }
     const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
     return receipt && isLandmarksCommand(receipt.edit) && receipt.phase !== "idle" && receipt.phase !== "saved"
       ? landmarksEditorFromCommand(receipt.edit) : null
   }
-  function editableNow(requireGeometry = true): ImagePlan | null {
+  function editableNow(requireGeometry = true, localAdjustment = false): ImagePlan | null {
     const current = client.getQueryData<ImagePlan>(planKey)
     const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
     const cachedImage = client.getQueryData<CaseImage[]>(keys.images(image.caseId))?.find(item => item.id === image.id)
-    return live() && canAccess && !submitting.current && current && current.revision === plan?.revision
+    const input = automatic.current?.owner === context ? automatic.current.command
+      : isImagePlanSaveInFlight(client, identity) && receipt && ["saving", "saved"].includes(receipt.phase) && isLandmarksCommand(receipt.edit) ? receipt.edit : undefined
+    const ownAdjustment = localAdjustment && canContinueLandmarksAutosave(currentEditor(), input, current, receipt ?? IDLE_CALIBRATION_SAVE)
+    const active = currentEditor()
+    return live() && (localAdjustment ? canEdit : canAccess) && (submitting.current !== context || ownAdjustment) && current
+      && (current.revision === plan?.revision || ownAdjustment)
       && current.imageId.toLowerCase() === image.id.toLowerCase()
       && (!requireGeometry || !issue && (!cachedImage || !calibrationGeometryIssue(cachedImage) && geometryContextOf(cachedImage) === geometryContext))
       && (!cachedImage || cachedImage.status === "READY")
-      && !isImagePlanSaveInFlight(client, identity) && !isCalibrationSaveLocked(client, image.caseId, image.id)
+      && (!isImagePlanSaveInFlight(client, identity) || ownAdjustment) && (!isCalibrationSaveLocked(client, image.caseId, image.id) || ownAdjustment)
       && !hasOtherImagePlanDraft(client, image.caseId, image.id, "landmarks")
       && receipt?.phase !== "conflict"
-      && client.getQueryState(planKey)?.fetchStatus !== "fetching" && client.getQueryState(planKey)?.status !== "error" ? current : null
+      && (client.getQueryState(planKey)?.fetchStatus !== "fetching" || localAdjustment && active?.kind === "landmarks-set" && active.autosave && !active.autosave.paused)
+      && client.getQueryState(planKey)?.status !== "error" ? current : null
   }
 
   // Reopening resumes the one local intent or edits the saved set. Entry alone
@@ -113,8 +142,8 @@ function useImageLandmarks(image: CaseImage, ready: boolean, caseLocked: boolean
     if (newOnly && (active || current.document.tplo_landmarks)) return false
     if (!closeOtherCleanMeasurementEditor(client, image.caseId, image.id, "landmarks")) return false
     if (active) return true
-    scope.current.generation += 1
-    client.setQueryData(draftKey, landmarksEditorFromPlan(current))
+    scope.current = { ...scope.current, generation: scope.current.generation + 1 }
+    client.setQueryData(draftKey, { ...landmarksEditorFromPlan(current), sessionId: crypto.randomUUID(), localSequence: 0 })
     return true
   }
   function selectSaved(): boolean {
@@ -137,23 +166,24 @@ function useImageLandmarks(image: CaseImage, ready: boolean, caseLocked: boolean
     client.setQueryData<LandmarksEditor>(draftKey, { ...command })
     return command
   }
-  function update(change: (current: LandmarksEditor) => LandmarksEditor | null): boolean {
-    const current = editableNow(), active = currentEditor()
+  function update(change: (current: LandmarksEditor) => LandmarksEditor | null, selection = false, strictSnapshot = false): boolean {
+    const current = editableNow(true, true), active = currentEditor()
     if (!canEdit || !options.toolActive || !current || !active || active.kind !== "landmarks-set" || active.baseRevision !== current.revision
-      || JSON.stringify(active) !== JSON.stringify(editor)) return false
+      || editor?.kind !== "landmarks-set" || active.sessionId !== editor.sessionId
+      || (selection || strictSnapshot) && JSON.stringify(active) !== JSON.stringify(editor)) return false
     const next = change(active)
     if (!next) return false
-    // Every explicit selection/placement invalidates callbacks from the previous
-    // step, including A -> B -> A selection and a repeated final-point event.
-    scope.current.generation += 1
-    client.setQueryData(draftKey, next)
+    // Selection changes invalidate old callbacks; geometry commits keep the session
+    // stable so acknowledgements never interrupt an in-progress local adjustment.
+    if (selection) scope.current = { ...scope.current, generation: scope.current.generation + 1 }
+    client.setQueryData(draftKey, next.kind === "landmarks-set" ? { ...next, localSequence: (active.localSequence ?? 0) + 1 } : next)
     return true
   }
   function selectPoint(point: LandmarksPointName): boolean {
-    return update(active => selectLandmarksPoint(active, point))
+    return update(active => selectLandmarksPoint(active, point), true)
   }
   function placePoint(point: ImagePoint, expectedPoint: LandmarksPointName): boolean {
-    return update(active => placeLandmarksPoint(active, expectedPoint, point))
+    return update(active => placeLandmarksPoint(active, expectedPoint, point), false, true)
   }
   function changePoint(name: LandmarksPointName, point: ImagePoint): boolean {
     return update(active => changeLandmarksPoint(active, name, point))
@@ -183,14 +213,14 @@ function useImageLandmarks(image: CaseImage, ready: boolean, caseLocked: boolean
     if (!active) return true
     const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
     if (receipt && isLandmarksCommand(receipt.edit) && receipt.phase !== "idle" && receipt.phase !== "saved"
-      || submitting.current || isImagePlanSaveInFlight(client, identity) || isCalibrationSaveLocked(client, image.caseId, image.id)
+      || submitting.current === context || isImagePlanSaveInFlight(client, identity) || isCalibrationSaveLocked(client, image.caseId, image.id)
       || landmarksEditorHasChanges(active, current)) return false
-    scope.current.generation += 1
+    scope.current = { ...scope.current, generation: scope.current.generation + 1 }
     client.setQueryData(draftKey, null)
     return true
   }
   function discard(): boolean {
-    if (!live() || submitting.current || isImagePlanSaveInFlight(client, identity) || isCalibrationSaveLocked(client, image.caseId, image.id)) return false
+    if (!live() || submitting.current === context || isImagePlanSaveInFlight(client, identity) || isCalibrationSaveLocked(client, image.caseId, image.id)) return false
     const active = currentEditor()
     if (JSON.stringify(active) !== JSON.stringify(editor)) return false
     const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
@@ -199,20 +229,21 @@ function useImageLandmarks(image: CaseImage, ready: boolean, caseLocked: boolean
       || !landmarksEditorMatchesCommand(landmarksEditorFromCommand(captured.command), own)
       || !discardPlanEditSave(client, identity, own))) return false
     if (active) {
-      scope.current.generation += 1
+      scope.current = { ...scope.current, generation: scope.current.generation + 1 }
       client.setQueryData(draftKey, null)
     }
     return true
   }
-  async function submit(expectedDeletion?: LandmarksClearCommand): Promise<ImagePlanSaveState | null> {
-    if (!live() || submitting.current) return null
+  async function submit(expectedDeletion?: LandmarksClearCommand, background = false): Promise<ImagePlanSaveState | null> {
+    if (!live() || submitting.current === context) return null
     const value = command(expectedDeletion)
     if (!value) return null
-    submitting.current = true
+    submitting.current = context
+    if (background) automatic.current = { owner: context, command: value }
     try {
-      const result = await save.mutateAsync(value)
+      const result = await save.mutateAsync({ input: value, owner: context })
       return live() ? result : { phase: "error", code: "CLINICAL_CONTEXT_CHANGED" }
-    } finally { submitting.current = false }
+    } finally { if (automatic.current?.owner === context) automatic.current = null; if (submitting.current === context) submitting.current = null }
   }
   async function checkSave() {
     if (!live()) return
@@ -220,18 +251,37 @@ function useImageLandmarks(image: CaseImage, ready: boolean, caseLocked: boolean
     return live() ? result : { phase: "error" as const, code: "CLINICAL_CONTEXT_CHANGED" }
   }
   function refreshRead() {
-    if (!live() || !canRetryRead || submitting.current || isCalibrationSaveLocked(client, image.caseId, image.id)
+    if (!live() || !canRetryRead || submitting.current === context || isCalibrationSaveLocked(client, image.caseId, image.id)
       || isImagePlanSaveInFlight(client, identity) || hasOtherImagePlanDraft(client, image.caseId, image.id, "landmarks")
       || client.getQueryState(planKey)?.fetchStatus === "fetching") return
     return planQuery.refetch()
   }
 
-  return { planQuery, plan, editor, geometry, contextGeneration: generation, activePoint: editor?.kind === "landmarks-set" ? editor.activePoint : null,
+  function scheduleAutosave(delay: number): LandmarksEditor | null {
+    if (!editableNow(true, true)) return null
+    const active = currentEditor()
+    if (active?.kind !== "landmarks-set" || !landmarksGeometryFromEditor(active) || !landmarksCommandFromEditor(active)) return null
+    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id)) ?? IDLE_CALIBRATION_SAVE
+    const next: LandmarksEditor = { ...active, autosave: { sequence: (active.autosave?.sequence ?? 0) + 1, dueAt: Date.now() + delay,
+      paused: active.baseRevision !== client.getQueryData<ImagePlan>(planKey)?.revision || !["idle", "saved", "saving"].includes(receipt.phase) } }
+    client.setQueryData(draftKey, next)
+    return next
+  }
+  function pauseAutosave(expectedSequence?: number) {
+    if (!live()) return
+    const active = client.getQueryData<LandmarksEditor | null>(draftKey)
+    if (active?.kind === "landmarks-set" && active.autosave && (expectedSequence === undefined || active.autosave.sequence === expectedSequence)) {
+      client.setQueryData(draftKey, { ...active, autosave: { ...active.autosave, paused: true } })
+    }
+  }
+
+  return { identity: context, planQuery, plan, editor, geometry, contextGeneration: generation, activePoint: editor?.kind === "landmarks-set" ? editor.activePoint : null,
     placement: editor?.kind === "landmarks-set" ? editor.landmarks : null,
     placedPoints: editor?.kind === "landmarks-set" ? LANDMARK_POINT_NAMES.filter(point => Boolean(editor.landmarks[point])) : [],
-    complete: Boolean(input && input.kind === "landmarks-set"), receipt: captured.receipt, recovery: { ...captured, check: checkSave, discard },
-    hasChanges, needsRebase, canOpen, canSelect, canClear, canEdit, canSave, canRetryRead, locked, deleting, otherIntent, issue,
-    open, selectSaved, confirmClear, selectPoint, placePoint, changePoint, changeGeometry, nudge, command, closeCleanEditor, discard, save, submit, refreshRead }
+    complete: Boolean(input && input.kind === "landmarks-set"), receipt, recovery: { ...captured, receipt, active: captured.active && !continuing, check: checkSave, discard },
+    hasChanges, needsRebase, canOpen, canSelect, canClear, canEdit, canAdjust, canSave, canRetryRead, locked, deleting, otherIntent, issue,
+    open, selectSaved, confirmClear, selectPoint, placePoint, changePoint, changeGeometry, nudge, command, closeCleanEditor, discard,
+    scheduleAutosave, pauseAutosave, save: { ...save, isPending: mutationPending }, submit, refreshRead }
 }
 
 export { useImageLandmarks }

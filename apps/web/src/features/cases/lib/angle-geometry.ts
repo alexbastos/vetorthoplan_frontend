@@ -10,7 +10,7 @@ function angleHasValidArms({ start, vertex, end }: AngleGeometry): boolean {
 }
 
 // The published backend uses normalized vectors, not image pixels or spacing.
-// Signed rotation is only for SVG orientation; its absolute value is 0..PI.
+// Signed rotation orients the Paper/SVG decoration; its absolute value is 0..PI.
 function normalizedAngleRotation(geometry: AngleGeometry): number | null {
   if (![geometry.start, geometry.vertex, geometry.end].every(point =>
     Number.isFinite(point.x) && Number.isFinite(point.y) && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1)

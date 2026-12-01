@@ -115,10 +115,10 @@ function tploFromDrag(drag: TploDrag, point: ImagePoint, dimensions: ImageDimens
   return tploGeometryIsValid(next, dimensions) ? next : null
 }
 
-function tploFromKeyboard(geometry: TploGeometry, target: TploAdjustmentTarget, event: { key: string; shiftKey: boolean }, dimensions: ImageDimensions, mirrored: boolean) {
+function tploFromKeyboard(geometry: TploGeometry, target: TploAdjustmentTarget, event: { key: string; shiftKey: boolean; delta?: ImagePoint }, dimensions: ImageDimensions, mirrored: boolean) {
   if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return null
   const step = event.shiftKey ? 10 : 1
-  const delta = { x: (event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0) * (mirrored ? -1 : 1),
+  const delta = event.delta ?? { x: (event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0) * (mirrored ? -1 : 1),
     y: event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0 }
   const origin = target === "center" ? geometry.center : target === "edge" ? geometry.edge : typeof target === "object" ? geometry.fragment?.[target.vertex] : { x: 0, y: 0 }
   if (!origin) return null

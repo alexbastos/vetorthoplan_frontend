@@ -1,9 +1,15 @@
 "use client"
 
+import { workspacePlanReset } from "../lib/workspace-plan-reset"
+import { workspaceHistory } from "../lib/workspace-history"
+import { workspaceViewerState } from "../lib/workspace-viewer-state"
+import { useViewerStateLifecycle } from "../hooks/use-viewer-state-lifecycle"
+
+import type { ViewerCameraStore } from "../lib/viewer-camera-store"
 import { RotateCcw } from "lucide-react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslations } from "next-intl"
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type KeyboardEvent } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type KeyboardEvent } from "react"
 import { toast } from "@/lib/notifications"
 
 import { useUnsavedChangesGuard } from "@/components/shared/app-shell/unsaved-changes-guard"
@@ -44,11 +50,14 @@ import { tploClinicalProtocolQueryOptions } from "../lib/tplo-reference-query-op
 import { circleValuesPreview, type CirclePreview } from "../lib/circle-preview"
 import { circleHasValidRadius, type CircleGeometry } from "../lib/circle-geometry"
 import { angleDegreesPreview, type AnglePreview } from "../lib/angle-preview"
+import type { CircleEditor } from "../lib/circle-editor"
+import type { AngleEditor } from "../lib/angle-editor"
 import type { AngleGeometry } from "../lib/angle-geometry"
 import { calibrationDistanceLine } from "../lib/calibration-distance"
 import { distanceLengthPreview, type DistancePreview } from "../lib/distance-preview"
-import { distanceIntersections } from "../lib/distance-placement"
-import type { DistanceGeometry } from "../lib/distance-editor"
+import type { DistanceMeasurementGeometry } from "../lib/distance-measurement-geometry"
+import { lineQuadrants, type DistanceQuadrant } from "../lib/line-quadrants"
+import { sameDistanceGeometry, type DistanceEditor, type DistanceGeometry } from "../lib/distance-editor"
 import { segmentMeasureFor, type SegmentMeasure } from "../lib/segment-measure"
 import { calibrationMatches, type ImagePlan } from "../schemas/image-plan.schema"
 import { hasUniquePlanObjectIds, isDistanceCommand, planCommandMatches, type SaveLandmarksInput } from "../schemas/image-plan-command.schema"
@@ -75,7 +84,6 @@ import { CaseImageTploCutControls } from "./case-image-tplo-cut-controls"
 import { CaseImageTploFragmentControls } from "./case-image-tplo-fragment-controls"
 import { CaseImageTploFragmentActions, CaseImageTploFragmentDrawing } from "./case-image-tplo-fragment-drawing"
 import { CaseImageTploRotationControls, CaseImageTploComparison } from "./case-image-tplo-rotation-controls"
-import { TploOverlay } from "./tplo-overlay"
 import { CaseImageLandmarksValues } from "./case-image-landmarks-values"
 import { CaseImageLandmarksCreationControls } from "./case-image-landmarks-creation-controls"
 import { CaseImageLandmarksAdjustmentControls } from "./case-image-landmarks-adjustment-controls"
@@ -83,24 +91,20 @@ import { CaseImageLandmarksActions } from "./case-image-landmarks-actions"
 import { CaseImageLandmarksProtocol } from "./case-image-landmarks-protocol"
 import { CaseImageLandmarksDeleteDialog } from "./case-image-landmarks-delete-dialog"
 import { CaseImageLandmarksMethodDialog } from "./case-image-landmarks-method-dialog"
-import { LandmarksOverlay } from "./landmarks-overlay"
 import { CaseImageCircleValues } from "./case-image-circle-values"
 import { CaseImageCircleCreationControls } from "./case-image-circle-creation-controls"
 import { CaseImageCircleToolbar } from "./case-image-circle-toolbar"
 import { CaseImageCircleActions } from "./case-image-circle-actions"
 import { CaseImageCircleDeleteDialog } from "./case-image-circle-delete-dialog"
-import { CircleOverlay } from "./circle-overlay"
 import { CaseImageAngleValues } from "./case-image-angle-values"
 import { CaseImageAngleCreationControls } from "./case-image-angle-creation-controls"
 import { CaseImageAngleToolbar } from "./case-image-angle-toolbar"
 import { CaseImageAngleActions } from "./case-image-angle-actions"
 import { CaseImageAngleDeleteDialog } from "./case-image-angle-delete-dialog"
-import { AngleOverlay } from "./angle-overlay"
 import type { DistanceAdjustmentTarget } from "../lib/distance-line-interaction"
 import type { AngleAdjustmentTarget } from "../lib/angle-interaction"
 import type { CircleAdjustmentTarget } from "../lib/circle-interaction"
 import type { TploAdjustmentTarget } from "../lib/tplo-interaction"
-import { DistanceOverlay } from "./distance-overlay"
 import { CalibrationIntroductionDialog } from "./calibration-introduction-dialog"
 import { casesQueryKeys as keys } from "../hooks/cases-query-keys"
 import { CasePreviewPanel } from "./case-preview-panel"
@@ -110,7 +114,8 @@ import type { ViewerTool } from "./case-image-viewer"
 type DistanceDeletionRequest = { id: string; baseRevision: number; name: string; caseId: string; imageId: string; client: ReturnType<typeof useQueryClient> }
 type MeasurementChoice = { tool: "distance" | "angle" | "circle" | "landmarks" | "tplo"; caseId: string; imageId: string; client: ReturnType<typeof useQueryClient> }
 
-function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext, imageList, imageActions, caseLocked }: {
+function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange, caseContext, imageList, imageActions, caseLocked }: {
+  cameraStore?: ViewerCameraStore
   image: CaseImage; activeSection: WorkspacePanelSection; onSectionChange: (section: WorkspacePanelSection) => void;
   caseContext: ReactNode; imageList: ReactNode; imageActions: ReactNode; caseLocked: boolean
 }) {
@@ -122,9 +127,31 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
   const tLandmarks = useTranslations("cases.workspace.landmarks")
   const tTplo = useTranslations("cases.workspace.tplo")
   const client = useQueryClient()
+  const history = useMemo(() => workspaceHistory(client, { caseId: image.caseId, imageId: image.id },
+    JSON.stringify([image.widthPx, image.heightPx, image.kind, image.pixelSpacingMm, image.imagerPixelSpacingMm])),
+    [client, image.caseId, image.id, image.widthPx, image.heightPx, image.kind, image.pixelSpacingMm, image.imagerPixelSpacingMm])
+  useEffect(() => { history.setEnabled(image.status === "READY" && !caseLocked); return () => history.setEnabled(false) }, [history, image.status, caseLocked])
+  const planReset = useMemo(() => workspacePlanReset(client, { caseId: image.caseId, imageId: image.id }, history.matrix), [client, image.caseId, image.id, history])
+  useEffect(() => { planReset.setEnabled(image.status === "READY" && !caseLocked); return () => planReset.setEnabled(false) }, [planReset, image.status, caseLocked])
+  const resetState = useSyncExternalStore(planReset.subscribe, planReset.getSnapshot, planReset.getSnapshot)
+  const resetApplied = useRef({ controller: planReset, version: resetState.version })
+  useLayoutEffect(() => {
+    if (resetApplied.current.controller !== planReset) { resetApplied.current = { controller: planReset, version: resetState.version }; return }
+    if (resetApplied.current.version === resetState.version) return
+    resetApplied.current.version = resetState.version
+    setCalibrationRequested(false); setIntroductionRequested(false); setDistanceRequested(false); setMeasurementChoice(null)
+    setNextDistanceAfterGuide(null); setCalibrationHandoff(null); setTploHandoff(null); setLandmarksMethodRequest(null)
+    setDistanceGesture(null); setAngleGesture(null); setCircleGesture(null); setLandmarksGesture(null); setTploGesture(null); setTploRotationGesture(null)
+    setRequestedDistanceDeletion(null); setTool("pan")
+    introductionConfirmed.current = false; distanceBeforeCalibration.current = null; calibrationEntry.current++
+    onSectionChange("calibration")
+  }, [planReset, resetState.version, onSectionChange])
   const preview = useCaseImagePreview(image)
   const calibration = useImageCalibration(image, preview.ready, caseLocked)
-  const display = useImageDisplaySettings(image.caseId, image.id)
+  const visual = useMemo(() => workspaceViewerState(client, { caseId: image.caseId, imageId: image.id }, history.matrix,
+    { widthPx: image.widthPx, heightPx: image.heightPx }), [client, image.caseId, image.id, image.widthPx, image.heightPx, history.matrix])
+  useViewerStateLifecycle(visual, image.status === "READY" && !caseLocked)
+  const display = useImageDisplaySettings(image.caseId, image.id, { commit: () => visual.captureDisplay(), interaction: active => visual.setDisplayInteraction(active) })
   const discardCalibrationDraft = calibration.discard
   const { registerUnsavedChangesHandler } = useUnsavedChangesGuard()
   const [tool, setTool] = useState<ViewerTool>("pan")
@@ -140,6 +167,7 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
   } | null>(null)
   const [landmarksGesture, setLandmarksGesture] = useState<{ owner: string; client: typeof client; geometry: LandmarksGeometry } | null>(null)
   const [distanceGesture, setDistanceGesture] = useState<{ owner: string; client: typeof client; geometry: DistanceGeometry } | null>(null)
+  const [measurementGeometry, setMeasurementGeometry] = useState<DistanceMeasurementGeometry | null>(null)
   const [angleGesture, setAngleGesture] = useState<{ owner: string; client: typeof client; geometry: AngleGeometry } | null>(null)
   const [circleGesture, setCircleGesture] = useState<{ owner: string; client: typeof client; geometry: CircleGeometry } | null>(null)
   const [tploGesture, setTploGesture] = useState<{ owner: string; client: typeof client; geometry: TploGeometry } | null>(null)
@@ -155,6 +183,9 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
   const [calibrationRequested, setCalibrationRequested] = useState(false)
   const [calibrationHandoff, setCalibrationHandoff] = useState<{
     id: string | null; revision: number; createFirst: boolean; caseId: string; imageId: string; client: typeof client
+  } | null>(null)
+  const [calibrationFitRequest, setCalibrationFitRequest] = useState<{
+    client: typeof client; caseId: string; imageId: string; entry: number; consume: () => boolean
   } | null>(null)
   const [introductionRequested, setIntroductionRequested] = useState(false)
   const calibrationEditing = calibrationRequested || calibration.hasChanges
@@ -226,9 +257,9 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
   }, [circleDeletion.committed, activeSection, onSectionChange])
   const distances = useMemo(() => selectSavedDistances(distance.plan, { readError: distance.planQuery.isError }),
     [distance.plan, distance.planQuery.isError])
-  const angles = selectSavedAngles(angle.plan, { readError: angle.planQuery.isError })
+  const angles = useMemo(() => selectSavedAngles(angle.plan, { readError: angle.planQuery.isError }), [angle.plan, angle.planQuery.isError])
   const circleDrawingAvailable = Boolean(image.widthPx && image.heightPx)
-  const circles = selectSavedCircles(circle.plan, { readError: circle.planQuery.isError, dimensionsAvailable: circleDrawingAvailable })
+  const circles = useMemo(() => selectSavedCircles(circle.plan, { readError: circle.planQuery.isError, dimensionsAvailable: circleDrawingAvailable }), [circle.plan, circle.planQuery.isError, circleDrawingAvailable])
   const landmarksDimensionsAvailable = typeof image.widthPx === "number" && Number.isFinite(image.widthPx) && image.widthPx > 0
     && typeof image.heightPx === "number" && Number.isFinite(image.heightPx) && image.heightPx > 0
   const landmarksReadUnverified = landmarks.planQuery.isError || !landmarks.plan
@@ -308,6 +339,7 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
       id: object.id, center: origin!.center, edge: origin!.edge, fragment: origin!.fragment, visible: object.visible, locked: object.locked,
     })), selectedId: tplo.selectedId, enabled: tploVisible && tploDrawingAvailable && tplo.canSelect && !tplo.hasChanges && !tploRecovery.active && !tploDialogOpen,
     baseRevision: tplo.plan?.revision ?? 0, contextGeneration: tplo.contextGeneration,
+    onDeselect: () => { if (!tplo.hasChanges && !tploRecovery.active && !tploDialogOpen) tplo.select(null) },
     onSelect: (id: string) => {
       const editing = tplo.beginUpdate(id)
       if (!(editing || tplo.select(id)) || !chooseMeasurement("tplo")) return
@@ -344,6 +376,19 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
   const mounted = useRef(true)
   const operationPending = useRef(false)
   const calibrationEntry = useRef(0)
+  const [calibrationInteraction, setCalibrationInteraction] = useState<{
+    client: typeof client; caseId: string; imageId: string; active: boolean
+  } | null>(null)
+  const calibrationInteractionRef = useRef(calibrationInteraction)
+  const calibrationInteracting = calibrationInteraction?.client === client && calibrationInteraction.caseId === image.caseId
+    && calibrationInteraction.imageId === image.id && calibrationInteraction.active
+  const setCalibrationActivity = useCallback((active: boolean) => {
+    if (scope.current.client !== client || scope.current.caseId !== image.caseId || scope.current.imageId !== image.id) return
+    const next = { client, caseId: image.caseId, imageId: image.id, active }
+    calibrationInteractionRef.current = next
+    setCalibrationInteraction(current => current?.client === client && current.caseId === image.caseId
+      && current.imageId === image.id && current.active === active ? current : next)
+  }, [client, image.caseId, image.id])
   const focusAfterDistanceCancel = useRef(false)
   const distanceBeforeCalibration = useRef<{ id: string; caseId: string; imageId: string; client: typeof client } | null>(null)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -362,17 +407,32 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
     if (!angle.discard()) return false
     if (!distance.discard() || !discardCalibration()) return false
     cancelDistanceAutosave()
+    if (visual.hasUnsavedChanges() && !visual.discard()) return false
     return !hasImagePlanDraft(client, image.caseId, image.id)
-  }, [client, image.caseId, image.id, tplo.discard, landmarks.discard, circle.discard, angle.discard, distance.discard, discardCalibration, cancelDistanceAutosave])
+  }, [client, image.caseId, image.id, tplo.discard, landmarks.discard, circle.discard, angle.discard, distance.discard, discardCalibration, cancelDistanceAutosave, visual])
 
   useEffect(() => registerUnsavedChangesHandler({
     discardChanges,
-    hasUnsavedChanges: () => hasImagePlanDraft(client, image.caseId, image.id) || calibration.hasChanges,
+    navigationScope: visual,
+    canPrepareNavigation: () => {
+      const draft = client.getQueryData<DistanceEditor | null>(keys.imageDistanceDraft(image.caseId, image.id))
+      const angleDraft = client.getQueryData<AngleEditor | null>(keys.imageAngleDraft(image.caseId, image.id))
+      const circleDraft = client.getQueryData<CircleEditor | null>(keys.imageCircleDraft(image.caseId, image.id))
+      const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
+      return Boolean((visual.hasUnsavedChanges() || draft?.autosave && !draft.autosave.paused && draft.kind !== "distance-delete" && !distance.deleting
+        || angleDraft?.autosave && !angleDraft.autosave.paused && angleDraft.kind !== "angle-delete" && !angle.deleting
+        || circleDraft?.autosave && !circleDraft.autosave.paused && circleDraft.kind !== "circle-delete" && !circle.deleting)
+        && (!receipt || ["idle", "saved", "saving"].includes(receipt.phase)))
+    },
+    prepareNavigation: async () => await distanceActions.flushBeforeNavigation() && await angleActions.flushBeforeNavigation()
+      && await circleActions.flushBeforeNavigation() && await landmarksActions.flushBeforeNavigation() && await visual.flush(),
+    hasUnsavedChanges: () => hasImagePlanDraft(client, image.caseId, image.id) || calibration.hasChanges || visual.hasUnsavedChanges(),
     isNavigationBlocked: () => isCalibrationSaveLocked(client, image.caseId, image.id),
     onNavigationBlocked: () => {
       const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
       const section = imagePlanSaveSection(receipt)
       const owner = imagePlanSaveOwner(receipt)
+      if (owner === "viewer") { toast.info(tImage("visualNavigationBlocked"), { description: tImage("visualUnsaved") }); return }
       const measurementTranslations = owner === "tplo" ? tTplo : owner === "landmarks" ? tLandmarks : owner === "circle" ? tCircle : owner === "angle" ? tAngle : tDistance
       onSectionChange(section)
       toast.info(section === "tools" ? measurementTranslations("navigationBlockedTitle") : t("remote.navigationBlockedTitle"), {
@@ -391,18 +451,19 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
       ...(landmarks.hasChanges || landmarksRecovery.active ? [{ field: "landmarks", label: tLandmarks("title"), previousValue: "",
         value: tLandmarks(landmarks.editor?.kind === "landmarks-clear" ? "deleteDraft" : "unsavedDraft") }] : []),
       ...(tplo.hasChanges || tploRecovery.active ? [{ field: "tplo", label: tTplo("title"), previousValue: "",
-        value: tTplo(tplo.editor?.kind === "tplo-delete" ? "deleteDraft" : "unsavedDraft") }] : [])],
-  }), [discardChanges, calibration.hasChanges, calibration.plan, calibration.editor, distance.hasChanges, distance.editor,
+        value: tTplo(tplo.editor?.kind === "tplo-delete" ? "deleteDraft" : "unsavedDraft") }] : []),
+      ...(visual.hasUnsavedChanges() ? [{ field: "viewer", label: tImage("visualChanges"), previousValue: "", value: tImage("visualUnsaved") }] : [])],
+  }), [discardChanges, calibration.hasChanges, calibration.plan, calibration.editor, distance.hasChanges, distance.editor, distance.identity, angle.identity, circle.identity,
     angle.hasChanges, angle.editor, angleRecovery.active, circle.hasChanges, circle.editor, circleRecovery.active,
-    landmarks.hasChanges, landmarks.editor, landmarksRecovery.active, tplo.hasChanges, tplo.editor, tploRecovery.active, client, image.caseId, image.id, onSectionChange, registerUnsavedChangesHandler, t, tDistance, tAngle, tCircle, tLandmarks, tTplo])
+    landmarks.hasChanges, landmarks.editor, landmarksRecovery.active, tplo.hasChanges, tplo.editor, tploRecovery.active, client, image.caseId, image.id, onSectionChange, registerUnsavedChangesHandler, t, tDistance, tAngle, tCircle, tLandmarks, tTplo, tImage, visual])
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (!hasImagePlanDraft(client, image.caseId, image.id) && !isCalibrationSaveLocked(client, image.caseId, image.id)) return
+      if (!hasImagePlanDraft(client, image.caseId, image.id) && !isCalibrationSaveLocked(client, image.caseId, image.id) && !visual.hasUnsavedChanges()) return
       event.preventDefault(); event.returnValue = ""
     }
     window.addEventListener("beforeunload", warn)
     return () => window.removeEventListener("beforeunload", warn)
-  }, [client, image.caseId, image.id])
+  }, [client, image.caseId, image.id, visual])
   const notifiedReadError = useRef<unknown>(null)
   useEffect(() => {
     const noticeId = `calibration-read-error:${image.caseId}:${image.id}`
@@ -430,7 +491,11 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
 
   async function save(checkOnly = false) {
     if (operationPending.current || introductionRequested) return
+    const interaction = calibrationInteractionRef.current
+    if (interaction?.client === client && interaction.caseId === image.caseId && interaction.imageId === image.id && interaction.active) return
     const entry = calibrationEntry.current
+    const currentEntry = () => mounted.current && scope.current.client === client && scope.current.caseId === image.caseId
+      && scope.current.imageId === image.id && entry === calibrationEntry.current
     const target = distanceBeforeCalibration.current
     const targetId = target?.client === client && target.caseId === image.caseId && target.imageId === image.id ? target.id : null
     const input = checkOnly ? calibration.receipt.draft : calibration.command()
@@ -438,9 +503,9 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
     operationPending.current = true
     let result
     try { result = await calibration.save.mutateAsync({ input, checkOnly }) }
-    catch { if (mounted.current) toast.error(t("saveErrorTitle"), { description: t("saveErrorDescription") }); return }
+    catch { if (currentEntry()) toast.error(t("saveErrorTitle"), { description: t("saveErrorDescription") }); return }
     finally { operationPending.current = false }
-    if (!mounted.current || scope.current.client !== client || scope.current.caseId !== image.caseId || scope.current.imageId !== image.id) return
+    if (!currentEntry()) return
     if (result.phase === "saved") {
       if (hasImagePlanDraft(client, image.caseId, image.id)) return
       setCalibrationRequested(false)
@@ -449,6 +514,12 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
       const reference = result.draft?.calibration
       if (entry === calibrationEntry.current && reference && saved?.document.calibration?.result
         && calibrationMatches(saved.document.calibration, reference)) {
+        let pendingFit = true
+        setCalibrationFitRequest({ client, caseId: image.caseId, imageId: image.id, entry, consume: () => {
+          if (!pendingFit) return false
+          pendingFit = false
+          return true
+        } })
         const createFirst = !saved.document.objects.some(object => object.type === "LINE")
         setCalibrationHandoff({ id: calibrationDistanceLine(saved, targetId)?.id ?? null,
           revision: saved.revision, createFirst, caseId: image.caseId, imageId: image.id, client })
@@ -504,7 +575,8 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
       const entry = ++calibrationEntry.current
       try {
         const recovered = await calibration.planQuery.refetch()
-        if (!mounted.current || entry !== calibrationEntry.current || !recovered.isSuccess) return
+        if (!mounted.current || entry !== calibrationEntry.current || scope.current.client !== client
+          || scope.current.caseId !== image.caseId || scope.current.imageId !== image.id || !recovered.isSuccess) return
         hasSavedCalibration = Boolean(recovered.data.document.calibration)
       } finally { operationPending.current = false }
     } else if (!calibration.canEdit) return
@@ -583,6 +655,7 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
 
   function cancelLandmarksPlacement(): boolean {
     if (!landmarks.discard()) return false
+    landmarksActions.cancelAutosave()
     setLandmarksTarget("body")
     setTool("pan")
     focusViewerViewport()
@@ -765,7 +838,8 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
   function onDistanceSaved(id: string, deleted: boolean) {
     if (hasImagePlanDraft(client, image.caseId, image.id)) return
     if (!chooseMeasurement("distance")) return
-    setTool("pan")
+    const retained = client.getQueryData<DistanceEditor | null>(keys.imageDistanceDraft(image.caseId, image.id))
+    setTool(!deleted && retained?.kind === "distance-update" && retained.id === id ? "mark" : "pan")
     setDistanceTarget("body")
     setDistanceRequested(deleted)
     onSectionChange("tools")
@@ -841,12 +915,14 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
     const editor = angle.editor
     if (!editor || editor.kind !== "angle-create" || editor.placement.step === "complete"
       || !angle.placeCentered(editor.id, editor.placement.step)) return
+    angleActions.queueAutosave()
     setAngleTarget("body")
     setTool("mark")
     focusViewerViewport()
   }
   function cancelAngle() {
     if (!angle.discard()) return
+    angleActions.cancelAutosave()
     setAngleTarget("body")
     setTool("pan")
     focusViewerViewport()
@@ -867,6 +943,7 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
     const editor = circle.editor
     if (!editor || editor.kind !== "circle-create" || editor.placement.step === "complete"
       || !circle.placeCentered(editor.id, editor.placement.step)) return
+    circleActions.queueAutosave()
     setCircleTarget("body")
     setTool("mark")
     focusViewerViewport()
@@ -884,6 +961,7 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
   }
   function cancelCircle(): boolean {
     if (!circle.discard()) return false
+    circleActions.cancelAutosave()
     setCircleTarget("body")
     setTool("pan")
     restoreCircleFocus(client.getQueryData<string | null>(keys.imageCircleSelection(image.caseId, image.id)) ?? null)
@@ -926,11 +1004,12 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
   const visibleLandmarksEditor = landmarksVisible && !landmarksRecovery.active && landmarks.editor?.kind === "landmarks-set" ? landmarks.editor : null
   const landmarksPlacement = visibleLandmarksEditor && !landmarks.geometry
     ? { landmarks: visibleLandmarksEditor.landmarks, activePoint: visibleLandmarksEditor.activePoint } : null
-  const canEditLandmarks = landmarks.canEdit && !landmarks.needsRebase && landmarksDimensionsAvailable && !landmarksRecovery.active
+  const canEditLandmarks = landmarks.canAdjust && !landmarks.needsRebase && landmarksDimensionsAvailable && !landmarksRecovery.active
   const canPlaceLandmarks = Boolean(landmarksPlacement) && canEditLandmarks
   const canAdjustLandmarks = Boolean(visibleLandmarksEditor && landmarks.geometry) && canEditLandmarks
   const landmarksPreviewOwner = visibleLandmarksEditor && !landmarksPlacement ? JSON.stringify([image.caseId, image.id,
-    visibleLandmarksEditor.baseRevision, landmarks.contextGeneration, visibleLandmarksEditor.landmarks, canAdjustLandmarks, display.settings.mirrored, tool]) : null
+    visibleLandmarksEditor.sessionId ?? visibleLandmarksEditor.baseRevision, landmarks.contextGeneration, visibleLandmarksEditor.landmarks,
+    canAdjustLandmarks, display.settings.mirrored, tool]) : null
   const onLandmarksGeometryPreview = useCallback((geometry: LandmarksGeometry | null) => {
     setLandmarksGesture(current => geometry && landmarksPreviewOwner ? { owner: landmarksPreviewOwner, client, geometry }
       : current?.owner === landmarksPreviewOwner && current.client === client ? null : current)
@@ -943,12 +1022,14 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
       { widthPx: image.widthPx ?? 0, heightPx: image.heightPx ?? 0 }, landmarks.plan?.document.calibration) : null } : null
   const landmarksActionEditor = landmarks.editor?.kind === "landmarks-set" ? landmarks.editor : null
   const landmarksActionGeometry = landmarksGestureGeometry ?? landmarks.geometry
-  const landmarksActionAnchor = landmarksActionGeometry ? landmarksTarget === "body"
+  const landmarksTargetPoint = LANDMARK_POINT_NAMES.find(name => name === landmarksTarget)
+  const landmarksActionAnchor = landmarksActionGeometry ? !landmarksTargetPoint
     ? { x: (landmarksActionGeometry.plateau_cranial.x + landmarksActionGeometry.plateau_caudal.x) / 2,
-      y: (landmarksActionGeometry.plateau_cranial.y + landmarksActionGeometry.plateau_caudal.y) / 2 } : landmarksActionGeometry[landmarksTarget]
+      y: (landmarksActionGeometry.plateau_cranial.y + landmarksActionGeometry.plateau_caudal.y) / 2 } : landmarksActionGeometry[landmarksTargetPoint]
     : landmarksActionEditor ? landmarksActionEditor.landmarks[landmarksActionEditor.activePoint]
       ?? LANDMARK_POINT_NAMES.map(name => landmarksActionEditor.landmarks[name]).filter(point => Boolean(point)).at(-1) ?? null : null
   const showLandmarksActions = landmarksVisible && !landmarksDeletion.request && Boolean(landmarksActionEditor)
+    && (!landmarksActionEditor?.autosave || landmarksActionEditor.autosave.paused || landmarks.needsRebase || landmarksRecovery.active)
     && (!landmarksPlacement || landmarks.needsRebase || landmarks.planQuery.isError || landmarksRecovery.active)
     && (landmarks.hasChanges || landmarks.needsRebase || landmarks.planQuery.isError || landmarksRecovery.active)
   const canPresentLandmarks = Boolean(savedLandmarks || landmarks.geometry) && !landmarks.deleting && !caseLocked && !landmarksRecovery.active
@@ -966,10 +1047,10 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
   const circleName = visibleCircleEditor?.kind === "circle-create" ? visibleCircleEditor.label || tCircle("title")
     : selectedCircle?.label?.trim() || (selectedCircleIndex >= 0 ? tCircle("defaultName", { index: selectedCircleIndex + 1 }) : tCircle("title"))
   const circleGeometry = circle.geometry ?? selectedCircle
-  const canAdjustCircle = circle.canEdit && !circle.needsRebase && Boolean(circleGeometry && circleHasValidRadius(circleGeometry)) && !selectedCircle?.locked
+  const canAdjustCircle = circle.canAdjust && !circle.needsRebase && Boolean(circleGeometry && circleHasValidRadius(circleGeometry)) && !selectedCircle?.locked
   const canPresentCircle = Boolean(circleValueId) && !selectedCircleEntry?.ambiguous && !circle.deleting && !caseLocked
-  const circlePreviewOwner = visibleCircleEditor ? JSON.stringify([image.caseId, image.id, visibleCircleEditor.kind,
-    visibleCircleEditor.id, visibleCircleEditor.baseRevision, circle.contextGeneration, circle.geometry]) : null
+  const circlePreviewOwner = visibleCircleEditor ? JSON.stringify([image.caseId, image.id,
+    visibleCircleEditor.id, visibleCircleEditor.sessionId ?? visibleCircleEditor.baseRevision, circle.contextGeneration, circle.geometry]) : null
   const onCircleGeometryPreview = useCallback((geometry: CircleGeometry | null) => {
     setCircleGesture(current => geometry && circlePreviewOwner ? { owner: circlePreviewOwner, client, geometry }
       : current?.owner === circlePreviewOwner && current.client === client ? null : current)
@@ -984,7 +1065,8 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
     ? { id: visibleCircleEditor.id, geometry: circlePreviewGeometry, values: previewCircleValues } : null
   const circleActionGeometry = circleGestureGeometry ?? circle.geometry
   const circleActionAnchor = circleActionGeometry ? circleActionGeometry[circleTarget === "body" ? "center" : "edge"] : null
-  const showCircleActions = Boolean(visibleCircleEditor && !circlePlacing && (circle.hasChanges || circle.needsRebase || circle.planQuery.isError || circleRecovery.active))
+  const showCircleActions = Boolean(visibleCircleEditor && !circlePlacing && (circle.needsRebase || circle.planQuery.isError || circleRecovery.active
+    || circle.hasChanges && (!visibleCircleEditor.autosave || visibleCircleEditor.autosave.paused)))
   const angleVisible = panelSection === "tools" && toolsAvailable && angleActive
   const distanceActive = activeMeasurement === "distance" && (distanceRequested || Boolean(distance.editor || distance.selectedId))
   const distanceVisible = panelSection === "tools" && toolsAvailable && distanceActive
@@ -1012,8 +1094,8 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
   const angleValueVisible = !display.settings.hiddenAngleValues?.some(id => id.toLowerCase() === angleValueId?.toLowerCase())
   const angleName = visibleAngleEditor?.kind === "angle-create" ? visibleAngleEditor.label || tAngle("title") : selectedAngle?.label?.trim() || tAngle("title")
   const canStartNewAngle = angle.canEdit && !angle.hasChanges && !angleRecovery.active && Boolean(angle.plan && angle.plan.document.objects.length < 500)
-  const anglePreviewOwner = visibleAngleEditor ? JSON.stringify([image.caseId, image.id, visibleAngleEditor.kind,
-    visibleAngleEditor.id, visibleAngleEditor.baseRevision, angle.contextGeneration, angle.geometry]) : null
+  const anglePreviewOwner = visibleAngleEditor ? JSON.stringify([image.caseId, image.id,
+    visibleAngleEditor.id, visibleAngleEditor.sessionId ?? visibleAngleEditor.baseRevision, angle.contextGeneration, angle.geometry]) : null
   const onAngleGeometryPreview = useCallback((geometry: AngleGeometry | null) => {
     setAngleGesture(current => geometry && anglePreviewOwner ? { owner: anglePreviewOwner, client, geometry }
       : current?.owner === anglePreviewOwner && current.client === client ? null : current)
@@ -1028,34 +1110,46 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
     ? { id: visibleAngleEditor.id, geometry: anglePreviewGeometry, degrees: previewDegrees } : null
   const angleActionGeometry = angleGestureGeometry ?? angle.geometry
   const angleActionAnchor = angleActionGeometry ? angleActionGeometry[angleTarget === "body" ? "vertex" : angleTarget] : null
-  const showAngleActions = Boolean(visibleAngleEditor && !anglePlacing && (angle.hasChanges || angle.needsRebase || angle.planQuery.isError || angleRecovery.active))
+  const showAngleActions = Boolean(visibleAngleEditor && !anglePlacing && (angle.needsRebase || angle.planQuery.isError || angleRecovery.active
+    || angle.hasChanges && (!visibleAngleEditor.autosave || visibleAngleEditor.autosave.paused)))
   const anglePicking = { angles: angles.map(item => item.angle), selectedId: angle.selectedId,
+    onDeselect: () => { if (angle.canSelect && !angle.hasChanges && !angleRecovery.active) angle.select(null) },
     enabled: angleVisible && angle.canSelect && !angle.hasChanges && !angleRecovery.active, onSelect: selectAngle }
   const circlePicking = { circles: circles.map(item => item.circle), selectedId: circle.selectedId,
+    onDeselect: () => { if (circle.canSelect && !circle.hasChanges && !circleRecovery.active) circle.select(null) },
     enabled: circleVisible && circleDrawingAvailable && circle.canSelect && !circle.hasChanges && !circleRecovery.active, onSelect: selectCircle }
-  const distancePreviewOwner = visibleDistanceEditor ? JSON.stringify([image.caseId, image.id, visibleDistanceEditor.kind,
-    visibleDistanceEditor.id, visibleDistanceEditor.baseRevision, visibleDistanceEditor.geometry]) : null
+  const distancePreviewOwner = visibleDistanceEditor ? JSON.stringify([image.caseId, image.id,
+    visibleDistanceEditor.id, visibleDistanceEditor.geometry]) : null
   const onDistanceGeometryPreview = useCallback((geometry: DistanceGeometry | null) => {
     setDistanceGesture(current => geometry && distancePreviewOwner ? { owner: distancePreviewOwner, client, geometry }
       : current?.owner === distancePreviewOwner && current.client === client ? null : current)
   }, [distancePreviewOwner, client])
   const gestureGeometry = distanceGesture?.owner === distancePreviewOwner && distanceGesture?.client === client ? distanceGesture.geometry : null
-  const previewGeometry = visibleDistanceEditor && (visibleDistanceEditor.kind === "distance-create" || distance.hasChanges || gestureGeometry)
+  const savedActiveDistance = distances.find(item => item.line.id === visibleDistanceEditor?.id)?.line
+  const distanceGeometryChanged = Boolean(visibleDistanceEditor && (visibleDistanceEditor.kind === "distance-create"
+    || !savedActiveDistance || !sameDistanceGeometry(visibleDistanceEditor.geometry, savedActiveDistance)))
+  const previewGeometry = visibleDistanceEditor && (distanceGeometryChanged || gestureGeometry)
     ? gestureGeometry ?? visibleDistanceEditor.geometry : null
   const previewLength = previewGeometry && distance.plan?.imageId === image.id && distance.plan.revision === visibleDistanceEditor?.baseRevision
     && !distance.issue && !distance.planQuery.isError && distance.receipt.phase !== "conflict" && image.widthPx && image.heightPx
-    ? distanceLengthPreview(previewGeometry, { widthPx: image.widthPx, heightPx: image.heightPx }, distance.plan.document.calibration) : null
+    ? distanceLengthPreview(previewGeometry, { widthPx: image.widthPx, heightPx: image.heightPx }, distance.plan.document.calibration, measurementGeometry) : null
   const distancePreview: DistancePreview | null = visibleDistanceEditor && previewGeometry && previewLength !== null
     ? { id: visibleDistanceEditor.id, geometry: previewGeometry, lengthMm: previewLength } : null
   const showDistanceIntersections = distanceVisible && segmentMeasure === "length" && !distance.issue && !distance.planQuery.isError
-  const savedIntersections = useMemo(() => showDistanceIntersections && image.widthPx && image.heightPx
-    ? distanceIntersections(distances.map(item => item.line), { widthPx: image.widthPx, heightPx: image.heightPx }) : [],
-  [showDistanceIntersections, distances, image.widthPx, image.heightPx])
+  const quadrantDraftId = visibleDistanceEditor?.id, quadrantDraft = visibleDistanceEditor?.selectedQuads
+  const distanceQuadrants = useMemo(() => lineQuadrants(distances.map(item => item.line),
+    quadrantDraftId ? { id: quadrantDraftId, selectedQuads: quadrantDraft } : null), [distances, quadrantDraftId, quadrantDraft])
+  function changeDistanceQuadrant(firstId: string, secondId: string, quadrant: DistanceQuadrant) {
+    if (distance.changeQuadrant(firstId, secondId, quadrant)) distanceActions.queueAutosave("pointer")
+  }
+  const savedIntersections = useMemo(() => showDistanceIntersections && measurementGeometry && image.widthPx && image.heightPx
+    ? measurementGeometry.intersections(distances.map(item => item.line), { widthPx: image.widthPx, heightPx: image.heightPx }, distanceQuadrants) : [],
+  [showDistanceIntersections, measurementGeometry, distances, image.widthPx, image.heightPx, distanceQuadrants])
   const activeDistanceId = visibleDistanceEditor?.id ?? distance.selectedId
-  const activeIntersections = showDistanceIntersections && distancePreview && image.widthPx && image.heightPx
-    ? distanceIntersections(distances.map(item => item.line), { widthPx: image.widthPx, heightPx: image.heightPx },
-      { id: distancePreview.id, ...distancePreview.geometry }) : []
-  const replacingActive = Boolean(visibleDistanceEditor && (previewGeometry || distance.hasChanges))
+  const activeIntersections = showDistanceIntersections && measurementGeometry && distancePreview && image.widthPx && image.heightPx
+    ? measurementGeometry.intersections(distances.map(item => item.line), { widthPx: image.widthPx, heightPx: image.heightPx },
+      distanceQuadrants, { id: distancePreview.id, ...distancePreview.geometry }) : []
+  const replacingActive = Boolean(visibleDistanceEditor && (previewGeometry || distanceGeometryChanged))
   const orderedSavedIntersections = useMemo(() => {
     const selected = [], other = []
     for (const intersection of savedIntersections) {
@@ -1071,6 +1165,7 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
       : { x: (actionGeometry.start.x + actionGeometry.end.x) / 2, y: (actionGeometry.start.y + actionGeometry.end.y) / 2 }
     : actionGeometry[distanceTarget] : null
   const showDistanceActions = distanceEditing && !distance.save.isPending && (distance.needsRebase || distance.planQuery.isError
+    || distance.hasChanges && (!visibleDistanceEditor?.autosave || visibleDistanceEditor.autosave.paused)
     || ["uncertain", "error", "conflict"].includes(distance.receipt.phase))
   const deleteDraft = distance.editor?.kind === "distance-delete" ? distance.editor : null
   useEffect(() => {
@@ -1096,7 +1191,7 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
       setNextDistanceAfterGuide(null)
       return
     }
-    if (distance.save.isPending || distance.planQuery.isFetching || !distance.plan) return
+    if (distance.save.isPending || distance.planQuery.isFetching || distanceActions.pointerActive || !distance.plan) return
     if (distance.plan.revision !== next.revision || hasImagePlanDraft(client, image.caseId, image.id) || distance.planQuery.isError
       || !distances.some(({ line }) => line.id === next.id)) {
       setNextDistanceAfterGuide(null)
@@ -1106,10 +1201,10 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
     setNextDistanceAfterGuide(null)
     newDistance()
   }, [nextDistanceAfterGuide, client, image.caseId, image.id, activeSection, activeMeasurement, distance, distances, deleteRequest,
-    angleDeletion.request, circleDeletion.request, landmarksDeletion.request])
+    angleDeletion.request, circleDeletion.request, landmarksDeletion.request, distanceActions.pointerActive])
   function canDeleteDistance(id: string) {
     const line = distances.find(item => item.line.id === id)?.line
-    return Boolean(line && !line.locked && distance.canEdit && !distance.hasChanges && !distanceDeletionPending.current
+    return Boolean(line && !line.locked && distance.canEdit && !distance.locked && !distance.planQuery.isFetching && !distance.hasChanges && !distanceDeletionPending.current
       && (!distance.editor || distance.editor.kind === "distance-update" && distance.editor.id === id))
   }
   function requestDistanceDeletion(id: string) {
@@ -1160,6 +1255,7 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
     } finally { distanceDeletionPending.current = false }
   }
   const picking = { lines: distances.map(item => item.line), selectedId: distance.selectedId,
+    onDeselect: () => { if (distance.canSelect && !distance.hasChanges) selectDistance(null) },
     enabled: distanceVisible && distance.canSelect && !distance.hasChanges, onSelect: (id: string) => selectDistance(id) }
   function nudgeDistance(event: KeyboardEvent<HTMLButtonElement>, target: DistanceAdjustmentTarget) {
     if (!distanceEditor || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
@@ -1171,17 +1267,18 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
     event.preventDefault()
     const id = visibleAngleEditor?.id ?? selectedAngle?.id
     if (!id || (!visibleAngleEditor && !angle.beginUpdate(id))) return
-    if (angle.nudge(target, event, display.settings.mirrored, id)) { setAngleTarget(target); setTool("mark") }
+    if (angle.nudge(target, event, display.settings.mirrored, id)) { angleActions.queueAutosave(); setAngleTarget(target); setTool("mark") }
   }
   function nudgeCircle(event: KeyboardEvent<HTMLButtonElement>, target: CircleAdjustmentTarget) {
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
     event.preventDefault()
     const id = visibleCircleEditor?.id ?? selectedCircle?.id
     if (!id || (!visibleCircleEditor && !circle.beginUpdate(id))) return
-    if (circle.nudge(target, event, display.settings.mirrored, id)) { setCircleTarget(target); setTool("mark") }
+    if (circle.nudge(target, event, display.settings.mirrored, id)) { circleActions.queueAutosave(); setCircleTarget(target); setTool("mark") }
   }
   function selectLandmarksAdjustmentTarget(target: LandmarksAdjustmentTarget) {
-    if (!canAdjustLandmarks || !visibleLandmarksEditor || !landmarks.selectPoint(target === "body" ? visibleLandmarksEditor.activePoint : target)) return
+    const point = LANDMARK_POINT_NAMES.find(name => name === target)
+    if (!canAdjustLandmarks || !visibleLandmarksEditor || !landmarks.selectPoint(point ?? visibleLandmarksEditor.activePoint)) return
     setLandmarksTarget(target)
     setTool("mark")
     focusViewerViewport()
@@ -1189,11 +1286,12 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
   function nudgeLandmarks(event: KeyboardEvent<HTMLButtonElement>, target: LandmarksAdjustmentTarget) {
     if (!canAdjustLandmarks || event.ctrlKey || event.metaKey || event.altKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
     event.preventDefault()
-    if (landmarks.nudge(target, event, display.settings.mirrored)) { setLandmarksTarget(target); setTool("mark") }
+    if (landmarks.nudge(target, event, display.settings.mirrored)) { landmarksActions.queueAutosave(); setLandmarksTarget(target); setTool("mark") }
   }
   function setAngleDegrees(degrees: number) {
     const id = visibleAngleEditor?.id ?? selectedAngle?.id
     if (!id || (!visibleAngleEditor && !angle.beginUpdate(id)) || !angle.setDegrees(degrees, id)) return false
+    angleActions.queueAutosave()
     setAngleTarget("end")
     setTool("mark")
     focusViewerViewport()
@@ -1238,12 +1336,14 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
         <RotateCcw aria-hidden="true" className="size-4" strokeWidth={1.5} />
       </button>}
       caseContext={caseContext} imageList={imageList} imageActions={imageActions} onSectionChange={selectSection}>
-      {calibrationEditing && !calibration.planQuery.isError ? <CaseImageCalibrationPanel calibration={calibration} interactionBlocked={introductionOpen} onSave={() => void save()} onCheck={() => void save(true)} onPlace={() => {
+    {calibrationEditing && !calibration.planQuery.isError ? <CaseImageCalibrationPanel calibration={calibration} interactionBlocked={introductionOpen || calibrationInteracting} onSave={() => void save()} onCheck={() => void save(true)} onPlace={() => {
         calibration.placeMarker(); setTool("mark")
         requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-calibration-viewport]")?.focus({ preventScroll: true }))
       }} onCancel={discardCalibration} /> : <CaseImageOptionsPanel calibration={calibration} display={display} onCalibrate={() => void startCalibration()} />}
     </CaseWorkspacePanel>
-    <CasePreviewPanel image={image} preview={preview} display={display.settings} interactionContext={client} simulation={tploSimulation}
+    <CasePreviewPanel viewerState={visual} planReset={planReset} history={history} cameraStore={cameraStore} image={image} preview={preview} display={display.settings} interactionContext={client} simulation={tploSimulation}
+      calibrationFitRequest={calibrationFitRequest?.client === client && calibrationFitRequest.caseId === image.caseId
+        && calibrationFitRequest.imageId === image.id && calibrationFitRequest.entry === calibrationEntry.current ? calibrationFitRequest : undefined}
       editorControls={panelSection === "tools" && tploRecoveryVisible && !tploDeletion.committed ? <CaseImageTploRecovery recovery={tploRecovery}
         onCheck={tploRecovery.command?.kind === "tplo-create" || tploRecovery.command?.kind === "tplo-update" ? () => void tploGeometryActions.check() : undefined}
         onDiscard={tploRecovery.command?.kind === "tplo-create" || tploRecovery.command?.kind === "tplo-update" ? () => cancelTploGeometry(true) : undefined} />
@@ -1356,7 +1456,7 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
           canPlace={angle.canEdit && !angle.needsRebase} canCancel={!angle.locked && !angle.deleting}
           onNew={newAngle} onPlaceCentered={placeAngleCentered} onCancel={cancelAngle} /> : <CaseImageAngleToolbar
           key={angleValueId ?? "angle-empty"} name={angleName} editing={Boolean(visibleAngleEditor)} dirty={angle.hasChanges}
-          canAdjust={angle.canEdit && !angle.needsRebase && !selectedAngle?.locked} target={angleTarget}
+          canAdjust={angle.canAdjust && !selectedAngle?.locked} target={angleTarget}
           hasGeometry={Boolean(angle.geometry || selectedAngle)} valueVisible={angleValueVisible} canStartNew={canStartNewAngle}
           currentDegrees={angle.geometry ? angleDegreesPreview(angle.geometry) : selectedAngleEntry?.result.status === "available" ? selectedAngleEntry.result.degrees : null}
           deletion={selectedAngle ? { id: selectedAngle.id, enabled: angleDeletion.canRequest(selectedAngle.id), onRequest: () => angleDeletion.open(selectedAngle.id) } : null}
@@ -1374,15 +1474,16 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
           canDelete: canDeleteDistance(selectedDistance.id), valueVisible: !display.settings.hiddenDistanceValues?.includes(selectedDistance.id),
           onEdit: editDistance, onToggleValue: () => display.setDistanceValueVisible(selectedDistance.id, Boolean(display.settings.hiddenDistanceValues?.includes(selectedDistance.id))),
           onDelete: () => requestDistanceDeletion(selectedDistance.id) } : null}
-        editable={distance.canEdit && !distance.needsRebase} dirty={distance.hasChanges}
+        editable={distance.canAdjust} dirty={distance.hasChanges}
         creating={distanceEditor?.kind === "distance-create"}
         canStartNew={distance.canCreate && !nextDistanceAfterGuide
           && (!(distanceEditor?.kind === "distance-create" && distanceEditor.untouched) || (distance.plan?.document.objects.length ?? 500) < 499)
           && !deleteRequest && !angleDeletion.request && !circleDeletion.request && !landmarksDeletion.request} onNew={newDistance}
         target={distanceTarget} onTargetChange={part => { setDistanceTarget(part); setTool("mark") }} onNudge={nudgeDistance} onPlace={placeDistance}>
         <CaseImageDistanceValues distances={distances} selectedId={distance.selectedId} preview={distancePreview} showLineNames={segmentMeasure === "length"}
+          onQuadrantChange={distance.canAdjust ? changeDistanceQuadrant : undefined} quadrantLineId={visibleDistanceEditor?.id}
           intersections={intersections} measures={display.settings.segmentMeasures}
-          dirtyId={distanceEditor?.kind === "distance-update" && distance.hasChanges ? distanceEditor.id : null}
+          dirtyId={distanceEditor?.kind === "distance-update" && distanceGeometryChanged ? distanceEditor.id : null}
           selectionDisabled={!distance.canSelect || distance.hasChanges} onSelect={selectDistance} />
       </CaseImageDistanceToolbar> : undefined}
       contextControls={visibleTploEditor && tploFragmentDrawing && !tploDialogOpen && !tploRecovery.active && !tplo.needsRebase && !tplo.planQuery.isError ? {
@@ -1422,18 +1523,21 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
         pending={distance.save.isPending || distance.receipt.phase === "saving" || distance.receipt.phase === "checking"}
         canSave={distance.canSave} canCheck={!distance.deleting && !distance.save.isPending} readError={distance.planQuery.isError} canRetryRead={distance.canRetryRead}
         onCancel={cancelDistance} onSave={() => void distanceActions.save()} onCheck={() => void distanceActions.check()} onRetryRead={refreshDistanceRead} /> } : undefined}
-      renderOverlay={tploVisible && tploDrawingAvailable ? view => <TploOverlay objects={savedTplo} selectedId={tplo.selectedId} view={view}
-        labelOnlyId={visibleTploEditor?.id} dirtyId={dirtyTploId} showResult={false} />
-        : landmarksVisible && landmarksDimensionsAvailable && !landmarksPlacement ? view => <LandmarksOverlay saved={savedLandmarks} view={view}
-        valueVisible={!display.settings.hiddenLandmarksValue} preview={landmarksPreview} labelOnly={Boolean(visibleLandmarksEditor)} />
-        : circleVisible && circleDrawingAvailable ? view => <CircleOverlay circles={circles} selectedId={circle.selectedId} view={view}
-        labelOnlyId={visibleCircleEditor?.id} preview={circlePreview} measures={display.settings.circleMeasures} hiddenValueIds={display.settings.hiddenCircleValues} />
-        : angleVisible ? view => <AngleOverlay angles={angles} selectedId={angle.selectedId} view={view}
-        labelOnlyId={visibleAngleEditor?.id} preview={anglePreview} hiddenValueIds={display.settings.hiddenAngleValues} /> : distanceVisible ? view => <DistanceOverlay
-        distances={distances.filter(item => item.line.id !== visibleDistanceEditor?.id || distancePreview || !distance.hasChanges && !view.activeGesture)}
-        preview={distancePreview} activeGeometry={actionGeometry} intersections={intersections} emphasizeActive={segmentMeasure === "length"}
-        measures={display.settings.segmentMeasures} hiddenValueIds={display.settings.hiddenDistanceValues}
-        labelOnlyId={visibleDistanceEditor?.id} selectedId={distance.selectedId} view={view} /> : undefined}
+      distanceOverlay={distanceVisible ? { distances, preview: distancePreview, activeGeometry: actionGeometry, intersections,
+        onQuadrantChange: distance.canAdjust ? changeDistanceQuadrant : undefined,
+        emphasizeActive: segmentMeasure === "length", measures: display.settings.segmentMeasures,
+        hiddenValueIds: display.settings.hiddenDistanceValues, hideActiveSaved: distanceGeometryChanged,
+        labelOnlyId: visibleDistanceEditor?.id, selectedId: distance.selectedId } : undefined}
+      onMeasurementGeometryReady={setMeasurementGeometry}
+      circleOverlay={circleVisible && circleDrawingAvailable ? { circles, selectedId: circle.selectedId,
+        labelOnlyId: visibleCircleEditor?.id, preview: circlePreview, measures: display.settings.circleMeasures, hiddenValueIds: display.settings.hiddenCircleValues } : undefined}
+      angleOverlay={angleVisible ? { angles, selectedId: angle.selectedId, labelOnlyId: visibleAngleEditor?.id,
+        preview: anglePreview, hiddenValueIds: display.settings.hiddenAngleValues } : undefined}
+      landmarksOverlay={landmarksVisible && landmarksDimensionsAvailable && !landmarksPlacement ? { saved: savedLandmarks,
+        valueVisible: !display.settings.hiddenLandmarksValue, preview: landmarksPreview, labelOnly: Boolean(visibleLandmarksEditor) } : undefined}
+      tploOverlay={tploVisible && tploDrawingAvailable ? { objects: savedTplo, selectedId: tplo.selectedId,
+        labelOnlyId: visibleTploEditor?.id, dirtyId: dirtyTploId, showResult: false }
+        : undefined}
       interactionNotice={landmarksMethodDialog ? <CaseImageLandmarksMethodDialog
         onStart={() => openLandmarks("create")}
         onCancel={() => setLandmarksMethodRequest(null)}
@@ -1461,32 +1565,41 @@ function CaseImageWorkspace({ image, activeSection, onSectionChange, caseContext
       : tploIntent ? { kind: "none" } : calibrationEditing ? { kind: "calibration",
       editable: editing, marker: activeSection === "calibration" && calibrationEditing ? calibration.marker : null,
       markerKind: calibration.editor?.kind ?? "line", tool, onMarkerChange: calibration.changeMarker, onToolChange: setTool,
+      onPointerActivity: setCalibrationActivity,
     } : visibleLandmarksEditor && landmarksDimensionsAvailable ? { kind: "landmarks",
+      onDeselect: () => { if (!landmarks.hasChanges && !landmarksRecovery.active) landmarks.closeCleanEditor() },
       baseRevision: visibleLandmarksEditor.baseRevision, contextGeneration: landmarks.contextGeneration,
+      sessionKey: visibleLandmarksEditor.sessionId, geometrySequence: visibleLandmarksEditor.localSequence ?? 0,
       geometry: landmarks.geometry, placement: landmarksPlacement ?? undefined, editable: canEditLandmarks, tool, onToolChange: setTool,
+      onPointerActivity: landmarksActions.setPointerActive, onViewportActivity: landmarksActions.setViewportActivity,
       keyboardTarget: landmarksTarget, onKeyboardTargetChange: setLandmarksTarget, onGeometryPreview: onLandmarksGeometryPreview,
-      onPlacePoint: (point, name) => { landmarks.placePoint(point, name) },
-      onGeometryChange: geometry => { landmarks.changeGeometry(geometry) },
+      onPlacePoint: (point, name) => { if (landmarks.placePoint(point, name)) landmarksActions.queueAutosave() },
+      onGeometryChange: geometry => { if (landmarks.changeGeometry(geometry)) landmarksActions.queueAutosave() },
     } : visibleCircleEditor ? { kind: "circle", id: visibleCircleEditor.id, baseRevision: visibleCircleEditor.baseRevision,
+      sessionKey: visibleCircleEditor.sessionId ?? visibleCircleEditor.id, geometrySequence: visibleCircleEditor.localSequence ?? 0,
       contextGeneration: circle.contextGeneration, geometry: circle.geometry, placement: circle.placement ?? undefined,
-      onPlacePoint: (point, step) => circle.placePoint(point, visibleCircleEditor.id, step), onPlaceCentered: placeCircleCentered,
+      onPlacePoint: (point, step) => { if (circle.placePoint(point, visibleCircleEditor.id, step)) circleActions.queueAutosave() }, onPlaceCentered: placeCircleCentered,
+      onPointerActivity: circleActions.setPointerActive, onViewportActivity: circleActions.setViewportActivity,
       picking: circlePicking, onGeometryPreview: onCircleGeometryPreview,
       keyboardTarget: circleTarget, onKeyboardTargetChange: setCircleTarget,
-      editable: circle.canEdit && !circle.needsRebase, tool, onToolChange: setTool,
-      onGeometryChange: geometry => circle.changeGeometry(geometry, visibleCircleEditor.id),
+      editable: circle.canAdjust, tool, onToolChange: setTool,
+      onGeometryChange: geometry => { if (circle.changeGeometry(geometry, visibleCircleEditor.id)) circleActions.queueAutosave() },
     } : visibleAngleEditor ? { kind: "angle", id: visibleAngleEditor.id, baseRevision: visibleAngleEditor.baseRevision,
+      sessionKey: visibleAngleEditor.sessionId ?? visibleAngleEditor.id, geometrySequence: visibleAngleEditor.localSequence ?? 0,
       contextGeneration: angle.contextGeneration, geometry: angle.geometry,
       placement: angle.placement ?? undefined,
-      onPlacePoint: (point, step) => angle.placePoint(point, visibleAngleEditor.id, step), onPlaceCentered: placeAngleCentered,
+      onPlacePoint: (point, step) => { if (angle.placePoint(point, visibleAngleEditor.id, step)) angleActions.queueAutosave() }, onPlaceCentered: placeAngleCentered,
+      onPointerActivity: angleActions.setPointerActive, onViewportActivity: angleActions.setViewportActivity,
       picking: anglePicking, onGeometryPreview: onAngleGeometryPreview,
       keyboardTarget: angleTarget, onKeyboardTargetChange: setAngleTarget,
-      editable: angle.canEdit && !angle.needsRebase, tool, onToolChange: setTool,
-      onGeometryChange: geometry => angle.changeGeometry(geometry, visibleAngleEditor.id),
+      editable: angle.canAdjust, tool, onToolChange: setTool,
+      onGeometryChange: geometry => { if (angle.changeGeometry(geometry, visibleAngleEditor.id)) angleActions.queueAutosave() },
     } : visibleDistanceEditor ? { kind: "distance", id: visibleDistanceEditor.id, geometry: visibleDistanceEditor.geometry,
+      sessionKey: visibleDistanceEditor.sessionId ?? visibleDistanceEditor.id, geometrySequence: visibleDistanceEditor.localSequence ?? 0,
       intent: visibleDistanceEditor.kind === "distance-create" ? "create" : "update", picking,
-      onGeometryPreview: onDistanceGeometryPreview, onPointerActivity: distanceActions.setPointerActive,
+      onGeometryPreview: onDistanceGeometryPreview, onPointerActivity: distanceActions.setPointerActive, onViewportActivity: distanceActions.setViewportActivity,
       keyboardTarget: distanceTarget, onKeyboardTargetChange: setDistanceTarget,
-      editable: distanceEditing && distance.canEdit && !distance.needsRebase, tool,
+      editable: distanceEditing && distance.canAdjust, tool,
       onGeometryChange: (geometry, source) => {
         if (distance.changeGeometry(geometry, visibleDistanceEditor.id)) distanceActions.queueAutosave(source)
       }, onToolChange: setTool,

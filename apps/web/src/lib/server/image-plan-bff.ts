@@ -4,8 +4,9 @@ import type { GetImagePath, GetImagePlanPath, SaveImagePlanPath, SaveImagePlanRe
 import { z } from "zod"
 
 import { ImagePlanSchema, SaveCalibrationSchema, UpstreamImagePlanSchema, type ImagePlan } from "../../features/cases/schemas/image-plan.schema"
+import { viewerStateMatches } from "../../features/cases/schemas/image-plan-viewer-state.schema"
 import { applyPlanCommand, hasUniquePlanObjectIds, isTploCommand, planCommandMatches, planCommandOwner,
-  SavePlanEditTransportSchema, type PlanOperation } from "../../features/cases/schemas/image-plan-command.schema"
+  isHistoryRestoreCommand, isViewerStateCommand, SavePlanEditTransportSchema, type PlanOperation } from "../../features/cases/schemas/image-plan-command.schema"
 import { ImageSchema } from "./case-images-bff"
 
 type Reader<Path> = (path: Path, signal?: AbortSignal) => Promise<{ status: number; data: unknown }>
@@ -50,7 +51,13 @@ async function getImagePlanForBff(caseId: string, imageId: string, readImage: Re
     const response = await readPlan({ image_id: imageId }, signal)
     if (response.status !== 200) return mapStatus(response.status, response.data)
     const plan = projectPlan(response.data, imageId)
-    return plan ? { status: 200, body: plan } : failure(502, "INVALID_RESPONSE")
+    if (!plan) return failure(502, "INVALID_RESPONSE")
+    const camera = plan.document.viewer_state?.camera
+    if (camera) {
+      if (checked.image.width_px === null || checked.image.height_px === null) return failure(409, "IMAGE_DIMENSIONS_REQUIRED")
+      if (camera.width_px !== checked.image.width_px || camera.height_px !== checked.image.height_px) return failure(502, "INVALID_RESPONSE")
+    }
+    return { status: 200, body: plan }
   } catch (error) { return failure(error instanceof SyntaxError ? 502 : 503, error instanceof SyntaxError ? "INVALID_RESPONSE" : "SERVICE_UNAVAILABLE") }
 }
 
@@ -76,14 +83,33 @@ async function savePlanCommand(caseId: string, imageId: string, input: PlanOpera
     const checked = await imageForPlan(caseId, imageId, readImage, signal)
     if (checked.error) return checked.error
     const image = checked.image!
+    if (isViewerStateCommand(input) && input.viewerState.camera) {
+      if (image.width_px === null || image.height_px === null) return failure(409, "IMAGE_DIMENSIONS_REQUIRED")
+      if (input.viewerState.camera.width_px !== image.width_px || input.viewerState.camera.height_px !== image.height_px) {
+        return failure(400, "VALIDATION_ERROR")
+      }
+    }
     const owner = isTploCommand(input) ? "tplo" : planCommandOwner(input)
-    const measurementEdit = owner === "distance" || owner === "angle" || owner === "circle"
+    const planReset = "kind" in input && input.kind === "plan-reset"
+    const history = isHistoryRestoreCommand(input) ? input : null
+    const historyObjectChanges = history?.changes.filter((change): change is Extract<typeof change, { target: "object" }> => change.target === "object") ?? []
+    const historyObjectEdit = historyObjectChanges.length > 0
+    const historyRestoresCalibration = Boolean(history?.changes.some(change => change.target === "calibration" && change.after !== null))
+    const historyMeasurementEdit = historyObjectChanges.some(change =>
+      change.after !== null && ["LINE", "ANGLE", "CIRCLE"].includes(change.after.type))
+    const measurementEdit = owner === "distance" || owner === "angle" || owner === "circle" || historyMeasurementEdit
     // Object measures retain their existing Tools gates. TPA uses original
     // dimensions without requiring a scale. Clearing references edits no geometry.
     const landmarksGeometry = "kind" in input && input.kind === "landmarks-set"
-    const tploGeometry = "kind" in input && (input.kind === "tplo-create" || input.kind === "tplo-update")
+      || Boolean(history?.changes.some(change => change.target === "landmarks" && change.after !== null))
+    const calibrationGeometry = owner === "calibration" || Boolean(history?.changes.some(change => change.target === "calibration"))
+    const historyTploGeometry = historyObjectChanges.some(change => change.after?.type === "TPLO"
+      && (change.before?.type !== "TPLO" || JSON.stringify([change.before.center, change.before.edge, change.before.rotation_degrees, change.before.fragment?.points])
+        !== JSON.stringify([change.after.center, change.after.edge, change.after.rotation_degrees, change.after.fragment?.points])))
+    const tploGeometry = "kind" in input && (input.kind === "tplo-create" || input.kind === "tplo-update") || historyTploGeometry
     const tploObjectEdit = isTploCommand(input) && input.kind !== "tplo-parameters-set"
-    const geometryRequired = measurementEdit || owner === "calibration" || landmarksGeometry || tploGeometry
+      || historyObjectChanges.some(change => change.before?.type === "TPLO" || change.after?.type === "TPLO")
+    const geometryRequired = !planReset && (measurementEdit || calibrationGeometry || landmarksGeometry || tploGeometry)
     if (geometryRequired && (!image.width_px || !image.height_px)) return failure(409, "IMAGE_DIMENSIONS_REQUIRED")
     if (geometryRequired && image.kind === "DICOM" && [image.pixel_spacing_mm, image.imager_pixel_spacing_mm].some(spacing =>
       spacing && Math.abs(spacing[0] / spacing[1] - 1) > 1e-6)) return failure(409, "CALIBRATION_GEOMETRY_UNSUPPORTED")
@@ -91,9 +117,9 @@ async function savePlanCommand(caseId: string, imageId: string, input: PlanOpera
     if (response.status !== 200) return mapStatus(response.status, response.data)
     const current = projectPlan(response.data, imageId)
     if (!current) return failure(502, "INVALID_RESPONSE")
-    if ((measurementEdit || tploObjectEdit) && !hasUniquePlanObjectIds(current.document)) return failure(502, "INVALID_RESPONSE")
+    if ((measurementEdit || tploObjectEdit || historyObjectEdit) && !hasUniquePlanObjectIds(current.document)) return failure(502, "INVALID_RESPONSE")
     if (current.revision !== input.baseRevision) return failure(409, "PLAN_REVISION_CONFLICT", false, current.revision)
-    if ((measurementEdit || tploGeometry) && !current.document.calibration?.result) return failure(409, "CALIBRATION_REQUIRED")
+    if (!planReset && (measurementEdit || tploGeometry) && !current.document.calibration?.result && !historyRestoresCalibration) return failure(409, "CALIBRATION_REQUIRED")
     if (signal?.aborted) return failure(503, "SERVICE_UNAVAILABLE")
     // Merge only the command's allowed field into the latest confirmed document.
     // The backend alone recomputes derived measurements and validates transitions.
@@ -111,6 +137,11 @@ async function savePlanCommand(caseId: string, imageId: string, input: PlanOpera
     if (saved.status !== 200) return mapStatus(saved.status, saved.data, true)
     const plan = projectPlan(saved.data, imageId)
     if (!plan || plan.revision !== current.revision + 1 || !planCommandMatches(plan, input)) return failure(502, "INVALID_RESPONSE", true)
+    if (isViewerStateCommand(input) && !sameDocumentExceptViewerState(plan.document, document)) {
+      return failure(502, "INVALID_RESPONSE", true)
+    }
+    if ((!("kind" in input) || input.kind !== "plan-reset") && !isViewerStateCommand(input)
+      && !viewerStateMatches(plan.document.viewer_state, current.document.viewer_state)) return failure(502, "INVALID_RESPONSE", true)
     return { status: 200, body: plan }
   } catch (error) {
     return failure(error instanceof SyntaxError ? 502 : 503, error instanceof SyntaxError ? "INVALID_RESPONSE" : "SERVICE_UNAVAILABLE", attempted)
@@ -138,6 +169,26 @@ function mapStatus(status: number, data: unknown, attempted = false): Failure {
 function failure(status: Failure["status"], code: ErrorCode, uncertain = false, currentRevision?: number): Failure {
   return { status, body: { error: { code, retryable: status === 503 && !uncertain, uncertain,
     ...(currentRevision === undefined ? {} : { currentRevision }) } } }
+}
+
+function sameDocumentExceptViewerState(left: ImagePlan["document"], right: ImagePlan["document"]): boolean {
+  const { viewer_state: _leftViewerState, ...leftClinical } = left
+  const { viewer_state: _rightViewerState, ...rightClinical } = right
+  return sameJson(leftClinical, rightClinical)
+}
+
+function sameJson(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (left === null || right === null || typeof left !== typeof right) return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length
+      && left.every((value, index) => sameJson(value, right[index]))
+  }
+  if (typeof left !== "object" || typeof right !== "object") return false
+  const leftRecord = left as Record<string, unknown>, rightRecord = right as Record<string, unknown>
+  const leftKeys = Object.keys(leftRecord).sort(), rightKeys = Object.keys(rightRecord).sort()
+  return leftKeys.length === rightKeys.length && leftKeys.every((key, index) => key === rightKeys[index]
+    && sameJson(leftRecord[key], rightRecord[key]))
 }
 
 export { getImagePlanForBff, saveImageCalibrationForBff, saveImagePlanEditForBff }

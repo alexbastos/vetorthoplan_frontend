@@ -13,6 +13,9 @@ type UnsavedChangesHandler = {
   hasUnsavedChanges: () => boolean
   isNavigationBlocked?: () => boolean
   onNavigationBlocked?: () => void
+  navigationScope?: object
+  canPrepareNavigation?: () => boolean
+  prepareNavigation?: () => Promise<boolean>
 }
 
 type UnsavedChange = {
@@ -49,6 +52,7 @@ function UnsavedChangesGuard({ children }: { children: ReactNode }) {
   const tStatus = useTranslations("common.status")
   const handlersRef = useRef(new Set<UnsavedChangesHandler>())
   const pendingNavigationRef = useRef<(() => void) | null>(null)
+  const preparingNavigation = useRef(false)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [isChangesExpanded, setIsChangesExpanded] = useState(false)
 
@@ -60,7 +64,7 @@ function UnsavedChangesGuard({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const requestNavigation = useCallback((navigate: () => void) => {
+  const reviewNavigation = useCallback((navigate: () => void) => {
     const blocked = Array.from(handlersRef.current).find(handler => handler.isNavigationBlocked?.())
     if (blocked) {
       blocked.onNavigationBlocked?.()
@@ -78,6 +82,25 @@ function UnsavedChangesGuard({ children }: { children: ReactNode }) {
     navigate()
     return true
   }, [])
+
+  const requestNavigation = useCallback((navigate: () => void) => {
+    if (preparingNavigation.current) { pendingNavigationRef.current = navigate; return false }
+    const handler = Array.from(handlersRef.current).find(item => item.prepareNavigation && item.canPrepareNavigation?.())
+    if (!handler?.prepareNavigation) return reviewNavigation(navigate)
+    const scope = handler.navigationScope
+    preparingNavigation.current = true
+    pendingNavigationRef.current = navigate
+    void handler.prepareNavigation().catch(() => false).then(saved => {
+      preparingNavigation.current = false
+      const next = pendingNavigationRef.current
+      pendingNavigationRef.current = null
+      // A context switch cancels the old navigation intent, even if its save later succeeds.
+      if (!next || !Array.from(handlersRef.current).some(item => item.navigationScope === scope)) return
+      if (saved && !Array.from(handlersRef.current).some(item => item.hasUnsavedChanges() || item.isNavigationBlocked?.())) next()
+      else reviewNavigation(next)
+    })
+    return false
+  }, [reviewNavigation])
 
   function cancelNavigation() {
     pendingNavigationRef.current = null

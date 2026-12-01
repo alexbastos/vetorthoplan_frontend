@@ -3,14 +3,18 @@ import type { z } from "zod"
 import { SaveDistanceSchema, type SaveDistanceInput } from "../schemas/image-plan-command.schema"
 import type { PlanPointSchema, ImagePlan } from "../schemas/image-plan.schema"
 import { nextPlanObjectLabel } from "./plan-object-label"
+import { lineQuadPatchMatches, type SelectedQuad } from "./line-quadrants"
 
 type DistanceGeometry = { start: z.infer<typeof PlanPointSchema>; end: z.infer<typeof PlanPointSchema> }
 // referenceId belongs to the draft. The save command carries only the new line.
-type DistanceEditor =
+// Local scheduling metadata only. Never part of the API command or persisted storage.
+type DistanceAutosave = { sequence: number; dueAt: number; paused?: boolean }
+type DistanceEditor = (
   | { kind: "distance-create"; baseRevision: number; id: string; label: string | null; geometry: DistanceGeometry | null;
       referenceId?: string; untouched?: boolean }
   | { kind: "distance-update"; baseRevision: number; id: string; geometry: DistanceGeometry }
   | { kind: "distance-delete"; baseRevision: number; id: string }
+) & { autosave?: DistanceAutosave; sessionId?: string; localSequence?: number; selectedQuads?: SelectedQuad[] }
 
 function centeredDistanceGeometry(): DistanceGeometry {
   return { start: { x: 0.5, y: 0.3 }, end: { x: 0.5, y: 0.7 } }
@@ -29,14 +33,15 @@ function distanceEditorFromCommand(command: SaveDistanceInput): DistanceEditor {
   if (command.kind === "distance-delete") return { ...command }
   const geometry = { start: { ...command.start }, end: { ...command.end } }
   return command.kind === "distance-create"
-    ? { kind: command.kind, baseRevision: command.baseRevision, id: command.id, label: command.label, geometry }
-    : { kind: command.kind, baseRevision: command.baseRevision, id: command.id, geometry }
+    ? { kind: command.kind, baseRevision: command.baseRevision, id: command.id, label: command.label, geometry, selectedQuads: command.selectedQuads }
+    : { kind: command.kind, baseRevision: command.baseRevision, id: command.id, geometry, selectedQuads: command.selectedQuads }
 }
 
 function distanceCommandFromEditor(editor: DistanceEditor): SaveDistanceInput | null {
   const common = { kind: editor.kind, baseRevision: editor.baseRevision, id: editor.id }
   const parsed = SaveDistanceSchema.safeParse(editor.kind === "distance-delete" ? common
-    : { ...common, ...editor.geometry, ...(editor.kind === "distance-create" ? { label: editor.label } : {}) })
+    : { ...common, ...editor.geometry, ...(editor.selectedQuads ? { selectedQuads: editor.selectedQuads } : {}),
+      ...(editor.kind === "distance-create" ? { label: editor.label } : {}) })
   return parsed.success ? parsed.data : null
 }
 
@@ -44,7 +49,7 @@ function distanceEditorHasChanges(editor: DistanceEditor, plan?: ImagePlan): boo
   if (editor.kind === "distance-create" && editor.untouched) return false
   if (!plan || editor.baseRevision !== plan.revision || editor.kind !== "distance-update") return true
   const line = distanceLine(plan, editor.id)
-  return !line || !sameDistanceGeometry(editor.geometry, line)
+  return !line || !sameDistanceGeometry(editor.geometry, line) || !lineQuadPatchMatches(plan.document, editor.id, editor.selectedQuads)
 }
 
 function sameDistanceGeometry(a: DistanceGeometry, b: DistanceGeometry): boolean {
@@ -58,4 +63,4 @@ function distanceEditorMatchesCommand(editor: DistanceEditor, command: SaveDista
 }
 
 export { centeredDistanceGeometry, nextDistanceLabel, distanceLine, distanceEditorFromCommand, distanceCommandFromEditor, distanceEditorHasChanges, distanceEditorMatchesCommand, sameDistanceGeometry }
-export type { DistanceEditor, DistanceGeometry }
+export type { DistanceEditor, DistanceGeometry, DistanceAutosave }

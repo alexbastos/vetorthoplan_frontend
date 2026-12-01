@@ -16,7 +16,12 @@ export async function PATCH(request: NextRequest, context: Context) {
       // Bound the stream first, then enforce the command family's UTF-8 budget,
       // including whitespace and escapes in the original body.
       const bytes = await readBoundedRequestBody(request, MAX_PLAN_EDIT_BODY_BYTES)
-      body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+      try { body = JSON.parse(decoded) as unknown }
+      catch (error) {
+        if (bytes.byteLength > planEditBodyLimit(undefined)) throw new RequestSecurityError("payload_too_large", 413)
+        throw error
+      }
       const kind = body !== null && typeof body === "object" && "kind" in body ? body.kind : undefined
       if (bytes.byteLength > planEditBodyLimit(kind)) throw new RequestSecurityError("payload_too_large", 413)
     } catch (error) {

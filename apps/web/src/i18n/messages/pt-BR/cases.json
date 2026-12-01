@@ -563,8 +563,11 @@
     "imagesUnavailable": { "title": "Radiografias indisponíveis", "description": "Você pode consultar os dados do caso. A visualização das radiografias ficará disponível em breve." },
     "upload": { "add": "Adicionar arquivos", "invalid": "Selecione DICOM, JPEG, PNG, PDF ou MP4 de até 50 MB por arquivo.", "success": "Arquivos adicionados ao caso", "unavailable": "O envio estará disponível após a integração com o servidor.", "error": "Não foi possível adicionar os arquivos." },
     "imageState": { "processingTitle": "Preparando radiografia", "processingDescription": "A imagem está sendo processada. A calibração ficará disponível quando a visualização estiver pronta.", "unavailableTitle": "Não foi possível visualizar esta radiografia", "dicomDescription": "O visualizador DICOM ainda não está disponível nesta versão. O arquivo original permanece associado ao caso.", "invalidDescription": "Este arquivo não pôde ser decodificado como imagem. Confira o arquivo e tente enviar novamente." },
-    "viewer": { "keyboardHint": "Referência de calibração. Setas movem; Alt e setas ajustam o tamanho; Shift amplia o passo.", "region": "Visualizador da radiografia", "tools": "Ferramentas de visualização", "mark": "Marcar referência", "pan": "Mover imagem", "zoomOut": "Reduzir zoom", "zoomIn": "Aumentar zoom", "fit": "Ajustar à tela", "fullscreen": "Tela cheia", "exitFullscreen": "Sair da tela cheia", "imageAlt": "Radiografia {name}", "panHint": "Arraste para mover a imagem", "markHint": "Arraste sobre o marcador para definir a referência", "lineEditHint": "Arraste as pontas para ajustar ou a linha para mover", "circleEditHint": "Arraste as pontas para ajustar ou o círculo para mover" },
+    "viewer": {"history": {"undo": "Desfazer", "redo": "Refazer", "unavailable": "Histórico indisponível neste momento.", "pending": "Aguarde a operação em andamento.", "uncertain": "Confira a gravação antes de continuar o histórico.", "error": "Não foi possível concluir o histórico. Seus ajustes foram preservados.", "conflict": "O plano mudou. Confira a gravação antes de continuar.", "check": "Conferir gravação", "retry": "Tentar novamente", "discard": "Encerrar recuperação"}, "keyboardHint": "Referência de calibração. Setas movem 5 pixels de tela; Alt e setas ajustam o tamanho. Solte as setas para concluir; Escape cancela.", "region": "Visualizador da radiografia", "tools": "Ferramentas de visualização", "navigationHint": "Arraste o fundo para navegar. Mover imagem ativa a navegação também sobre uma marcação. Com foco no quadro, + e − ajustam o zoom; sem marcação selecionada, as setas deslocam o enquadramento em 5 pixels de tela. Vírgula e ponto giram 1°; na rotação clínica TPLO ativa, ajustam o fragmento. Solte as teclas para concluir.", "rotationValue": "{degrees}°", "rotateHint": "Arraste o dial para girar a imagem. Use as setas para ajustar 1°.", "rotate": "Girar imagem", "mark": "Marcar referência", "pan": "Mover imagem", "zoomOut": "Reduzir zoom", "zoomIn": "Aumentar zoom", "fit": "Ajustar à tela", "reload": "Recarregar visualizador", "reloadHint": "Reiniciar o planejamento: remover calibração e todas as marcações desta imagem.", "resetSaving": "Reiniciando o planejamento…", "resetUncertain": "Confira se o planejamento foi reiniciado antes de continuar.", "resetConflict": "O plano mudou. O reinício não foi confirmado; seus ajustes foram preservados.", "resetError": "Não foi possível reiniciar o planejamento. Seus ajustes foram preservados.", "zoomControls": "Controles de zoom", "zoomValue": "Zoom: {percent}%", "fullscreen": "Tela cheia", "exitFullscreen": "Sair da tela cheia", "imageAlt": "Radiografia {name}", "loading": "Carregando visualizador…", "unavailable": "Não foi possível abrir o visualizador", "unavailableDescription": "Seus ajustes foram preservados. Tente novamente para continuar.", "retry": "Tentar novamente", "panHint": "Ativar ou desativar a navegação sobre as marcações", "markHint": "Arraste sobre o marcador para definir a referência", "lineEditHint": "Arraste as pontas para ajustar ou a linha para mover", "circleEditHint": "Arraste as pontas para ajustar ou o círculo para mover", "interactionTools": "Ferramentas de interação", "selectAdjust": "Selecionar e ajustar", "download": "Baixar raio-X em JPG", "downloadHint": "Baixar o quadro exibido com as marcações, em JPG", "downloadError": "Não foi possível baixar a imagem. Tente novamente no botão de download.", "visualState": {"unsaved": "Visualização com alterações não salvas.", "saving": "Salvando visualização…", "waiting": "Aguardando a conclusão das edições para salvar a visualização.", "incompatible": "Estado visual incompatível. Os dados salvos serão preservados.", "conflict": "A visualização mudou no servidor. Confira antes de salvar.", "uncertain": "Não foi possível confirmar o salvamento da visualização.", "error": "Não foi possível salvar a visualização.", "save": "Salvar visualização", "check": "Conferir salvamento", "retry": "Tentar novamente", "discard": "Usar visualização salva"}},
     "image": {
+      "visualNavigationBlocked": "Conclua a confirmação do salvamento da visualização antes de sair.",
+      "visualChanges": "Visualização",
+      "visualUnsaved": "Enquadramento ou filtros alterados",
       "title": "Imagem",
       "calibration": "Calibração",
       "calibrated": "Imagem calibrada",
@@ -593,6 +596,8 @@
         "end": "Fim"
       },
       "distance": {
+        "quadrants": {"choose": "Escolher quadrante do cruzamento", "group": "Quadrante do cruzamento entre as linhas {first} e {second}", "option": "Quadrante {quadrant}: {angle}"},
+        "autosave": { "previousConfirmedTitle": "Gravação anterior confirmada", "previousConfirmed": "Os ajustes mais recentes ainda precisam ser salvos." },
         "title": "Distância",
         "move": "Mover linha",
         "list": "Distâncias salvas",
@@ -689,7 +694,7 @@
         "readErrorDescription": "Não foi possível conferir o plano atual. Seus ajustes foram preservados. Use Conferir plano para consultar novamente antes de salvar.",
         "drawHint": "Arraste na imagem para desenhar a distância ou posicione uma linha no centro.",
         "adjustHint": "Escolha a linha ou uma extremidade para ajustar com as setas. Shift amplia o passo. Você também pode arrastar na imagem.",
-        "keyboardHint": "Edição da distância. As setas ajustam a parte selecionada; Shift amplia o passo. Alt e setas ajustam o ponto final quando a linha inteira está selecionada. Escape cancela o gesto atual.",
+        "keyboardHint": "Edição da distância. As setas ajustam a parte selecionada em 5 pixels de tela; solte para concluir. Alt e setas ajustam o ponto final quando a linha inteira está selecionada. Escape cancela o gesto atual.",
         "planChanged": "O plano foi atualizado. Carregar salvo descarta seus ajustes e abre a versão atual.",
         "empty": "Nenhuma distância salva nesta radiografia.",
         "unavailable": "Medida indisponível",
@@ -765,7 +770,7 @@
           "endHint": "Posicione o ponto final, afastado do vértice.",
           "keyboardHint": "{step} Enter posiciona os três pontos no centro. Escape cancela apenas o gesto atual.",
           "new": "Novo ângulo",
-          "newTip": "Inicia outro ângulo. Conclua ou cancele os ajustes atuais primeiro.",
+          "newTip": "Inicia outro ângulo depois que os ajustes atuais forem salvos.",
           "center": "Posicionar no centro",
           "centerTip": "Posiciona os três pontos no centro da imagem para ajustar com o teclado ou arrastando.",
           "cancel": "Cancelar criação do ângulo",
@@ -791,10 +796,10 @@
         "viewer": {
           "adjust": "Ajustar ângulo",
           "adjustHint": "Arraste um dos três pontos ou um segmento para mover o ângulo.",
-          "keyboardHint": "Edição do ângulo. Use 1 para o conjunto, 2 para o ponto inicial, 3 para o vértice e 4 para o ponto final. As setas ajustam a parte selecionada; Shift amplia o passo. Alt e setas ajustam o ponto final quando o conjunto está selecionado. Escape cancela o gesto atual."
+          "keyboardHint": "Edição do ângulo. Use 1 para o conjunto, 2 para o ponto inicial, 3 para o vértice e 4 para o ponto final. As setas ajustam a parte selecionada em 5 pixels de tela; solte para concluir. Alt e setas ajustam o ponto final quando o conjunto está selecionado. Escape cancela o gesto atual."
         },
         "finishEditingTitle": "Conclua o ajuste do ângulo",
-        "finishEditingDescription": "Salve ou cancele os ajustes antes de trocar de ferramenta. Se o salvamento estiver incerto, confira o resultado primeiro.",
+        "finishEditingDescription": "Aguarde o salvamento automático antes de trocar de ferramenta. Se houver erro ou dúvida sobre o salvamento, use as ações de recuperação do ângulo.",
         "unsavedDraft": "Ângulo não salvo",
         "deleteDraft": "Exclusão de ângulo pendente",
         "navigationBlockedTitle": "Gravação do ângulo em andamento",
@@ -867,7 +872,7 @@
           "edgeHint": "Clique ou toque em outro ponto para definir a borda do círculo.",
           "mark": "Posicionar círculo",
           "new": "Novo círculo",
-          "newTip": "Inicia um novo círculo após concluir ou cancelar a edição atual.",
+          "newTip": "Inicia outro círculo depois que os ajustes atuais forem salvos.",
           "center": "Posicionar no centro",
           "centerTip": "Posiciona um círculo inicial no centro da imagem. Substitui os pontos desta criação em andamento.",
           "cancel": "Cancelar criação do círculo",
@@ -895,7 +900,7 @@
         "viewer": {
           "adjust": "Ajustar círculo",
           "adjustHint": "Arraste o centro para mover ou a borda para redimensionar o círculo.",
-          "keyboardHint": "Círculo. 1 seleciona mover e 2 seleciona a borda. Use as setas para ajustar. Shift amplia o passo e Alt ajusta a borda. Escape cancela o gesto."
+          "keyboardHint": "Círculo. 1 seleciona mover e 2 seleciona a borda. Use as setas para ajustar 5 pixels de tela; solte para concluir. Alt ajusta a borda. Escape cancela o gesto."
         },
         "unsavedDraft": "Círculo não salvo",
         "deleteDraft": "Exclusão de círculo pendente",
@@ -904,7 +909,7 @@
         "readErrorTitle": "Falha ao carregar os círculos",
         "readErrorDescription": "Não foi possível conferir o plano desta imagem. Seus ajustes foram preservados.",
         "finishEditingTitle": "Conclua a edição do círculo",
-        "finishEditingDescription": "Confira o salvamento ou descarte os ajustes antes de mudar de ferramenta.",
+        "finishEditingDescription": "Aguarde o salvamento automático antes de trocar de ferramenta. Se houver erro ou dúvida sobre o salvamento, use as ações de recuperação do círculo.",
         "recovery": {
           "region": "Recuperação do salvamento de Círculo",
           "saving": "Salvando círculo…",
@@ -1013,7 +1018,7 @@
           "step": "Ponto {index} de 4",
           "shortHint": "Clique ou toque na imagem para marcar este ponto.",
           "resumeMarking": "Voltar a marcar",
-          "helpTip": "Clique ou toque para marcar. Com o quadro em foco, use as setas para mover a prévia e Enter para confirmar.",
+          "helpTip": "Clique ou toque para marcar. Com o quadro em foco, use as setas para mover a prévia e Enter para confirmar. Após os quatro pontos, os ajustes são salvos automaticamente ao sair do quadro.",
           "medialCranialTip": "Use a inserção do ligamento cruzado cranial como referência para o ponto cranial do platô.",
           "medialCaudalTip": "Marque a extremidade caudoproximal do côndilo tibial medial.",
           "reviewPoints": "Revisar pontos ({count}/4 marcados)",
@@ -1025,7 +1030,7 @@
           "markTip": "Ativa o posicionamento na imagem. Clique ou toque para confirmar o ponto selecionado.",
           "cancel": "Descartar rascunho",
           "cancelTip": "Cancela o posicionamento e descarta somente este rascunho. O plano salvo é preservado.",
-          "keyboardHint": "Selecione um ponto. Clique ou toque na imagem para posicioná-lo. Com foco no visualizador, setas movem a prévia; Shift amplia o passo; Enter confirma; Escape cancela somente a prévia, mantendo os pontos posicionados.",
+          "keyboardHint": "Selecione um ponto. Clique ou toque na imagem para posicioná-lo. Com foco no visualizador, setas movem a prévia em 5 pixels de tela; Enter confirma; Escape cancela somente a prévia, mantendo os pontos posicionados.",
           "readAgain": "Carregar plano salvo novamente",
           "readAgainTip": "Consulta o plano salvo e preserva os pontos locais, sem reenviar uma gravação."
         },
@@ -1078,12 +1083,12 @@
         },
         "viewer": {
           "adjust": "Ajustar referências",
-          "helpTip": "Arraste uma alça para ajustar um ponto ou um segmento para mover o conjunto. As setas também ajustam o alvo selecionado. Shift aumenta o passo.",
+          "helpTip": "Arraste uma alça para ajustar um ponto ou uma linha para mover apenas seus dois pontos. As setas também ajustam o alvo selecionado. Shift aumenta o passo. Os ajustes são salvos automaticamente ao sair do quadro.",
           "adjustHint": "Arraste um ponto para ajustar ou um segmento para mover o conjunto",
-          "keyboardHint": "Referências anatômicas. 1 seleciona o conjunto; 2–5 selecionam ponto cranial, caudal, médio intercondilar e centro do tálus. Setas ajustam; Shift aumenta o passo. Escape cancela o arraste."
+          "keyboardHint": "Referências anatômicas. 1 seleciona o conjunto; 2–5 selecionam ponto cranial, caudal, médio intercondilar e centro do tálus. Setas ajustam 5 pixels de tela; solte para concluir. Escape cancela o arraste."
         },
         "finishEditingTitle": "Referências em edição",
-        "finishEditingDescription": "Salve ou descarte os ajustes de referências antes de calibrar a imagem.",
+        "finishEditingDescription": "Aguarde o salvamento automático ou descarte os ajustes de referências antes de calibrar a imagem.",
         "readErrorTitle": "Falha ao carregar referências",
         "readErrorDescription": "Não foi possível consultar o plano salvo. Seus ajustes locais foram preservados.",
         "unsavedDraft": "Ajustes de referências não salvos",
@@ -1190,7 +1195,7 @@
         "fragment": {
           "title": "Fragmento",
           "help": "Ajuda do contorno",
-          "keyboardHint": "Clique ou toque para adicionar vértices. No quadro em foco, use setas e Enter para confirmar cada ponto; Shift amplia o passo. Esc cancela a prévia. Conclua com 3 a 500 pontos.",
+          "keyboardHint": "Clique ou toque para adicionar vértices. No quadro em foco, use setas e Enter para confirmar cada ponto; o passo é de 5 pixels de tela. Esc cancela a prévia. Conclua com 3 a 500 pontos.",
           "adjustHint": "Selecione um vértice no quadro ou na lista e arraste para ajustar. As setas movem o vértice selecionado. Inserir adiciona um ponto no meio do trecho seguinte, pronto para ajuste.",
           "progress": "{count} de 500 pontos",
           "hint": "Marque o contorno em sequência e conclua com pelo menos 3 pontos.",
@@ -1224,7 +1229,7 @@
           "center": "Centro",
           "edge": "Borda",
           "hint": "Clique ou toque na imagem para marcar este ponto.",
-          "keyboardHint": "Com o quadro em foco, use as setas para posicionar a prévia e Enter para confirmar cada ponto. Shift move dez pixels. Esc cancela a prévia.",
+          "keyboardHint": "Com o quadro em foco, use as setas para posicionar a prévia e Enter para confirmar cada ponto. O passo é de 5 pixels de tela. Esc cancela a prévia.",
           "mark": "Posicionar ponto",
           "adjust": "Ajustar",
           "centerTip": "Move o centro e a borda juntos, mantendo o tamanho do corte. O fragmento permanece na origem.",
@@ -1268,8 +1273,8 @@
         },
         "viewer": {
           "adjust": "Ajustar osteotomia",
-          "adjustHint": "Arraste o corte ou seus pontos. Setas ajustam o alvo; Shift amplia o passo. Esc cancela o gesto.",
-          "keyboardHint": "Use 1 para conjunto, 2 para centro, 3 para borda e 4 para fragmento. Setas movem o alvo, Shift usa dez pixels. Solte as setas para concluir; Esc cancela.",
+          "adjustHint": "Arraste o corte ou seus pontos. Setas ajustam o alvo em 5 pixels de tela. Esc cancela o gesto.",
+          "keyboardHint": "Use 1 para conjunto, 2 para centro, 3 para borda e 4 para fragmento. Setas movem o alvo em 5 pixels de tela. Solte as setas para concluir; Esc cancela.",
           "pickHint": "Clique ou toque em uma osteotomia para selecioná-la.",
           "diameterInvalid": "Informe um diâmetro válido com escala confirmada.",
           "diameterOutside": "Este diâmetro não cabe na direção escolhida. Ajuste o centro ou a direção da borda."
@@ -1405,6 +1410,7 @@
         "limit": "Use uma medida maior que zero, até 1.000 cm (10.000 mm).", "help": "Como ajustar",
         "about": "Sobre a calibração", "sizeHelpLabel": "Sobre a medida real", "sizeHelp": "Selecione na régua o comprimento ou diâmetro conhecido da referência. Para uma medida exata ou fora de 0 a 10 cm, use Outro valor e escolha mm ou cm.",
         "place": "Posicionar referência", "reposition": "Reposicionar referência", "save": "Salvar calibração",
+        "linePlacementRequired": "As duas pontas precisam caber na imagem para usar Linha. Mova o círculo pelo corpo e tente novamente; o diâmetro atual foi preservado. Se ele não couber, ajuste a referência explicitamente.",
         "keyboard": "No visualizador: setas movem; Alt + setas ajustam o tamanho; Shift amplia o passo. Esc volta a mover a imagem.",
         "saving": "Salvando calibração...", "checking": "Verificando calibração...", "check": "Verificar salvamento", "retry": "Tentar novamente",
         "readError": "Não foi possível carregar a calibração. Tente novamente.",

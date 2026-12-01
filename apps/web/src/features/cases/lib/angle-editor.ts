@@ -9,10 +9,11 @@ type AnglePlacement =
   | { step: "vertex"; start: ImagePoint }
   | { step: "end"; start: ImagePoint; vertex: ImagePoint }
   | { step: "complete"; geometry: AngleGeometry }
-type AngleEditor =
+type AngleEditor = (
   | { kind: "angle-create"; baseRevision: number; id: string; label: string | null; placement: AnglePlacement }
   | { kind: "angle-update"; baseRevision: number; id: string; geometry: AngleGeometry }
   | { kind: "angle-delete"; baseRevision: number; id: string }
+) & { autosave?: { sequence: number; dueAt: number; paused?: boolean }; sessionId?: string; localSequence?: number }
 
 function angleObject(plan: ImagePlan, id: string) {
   const matches = plan.document.objects.filter(object => object.id.toLowerCase() === id.toLowerCase())
@@ -64,7 +65,8 @@ function changeAngleGeometry(editor: AngleEditor, geometry: AngleGeometry): Angl
   const command = angleCommandFromEditor(candidate)
   // Parse/copy complete geometry before it enters the cache. Zero-degree angles
   // remain valid; a null arm or an out-of-image point is refused.
-  return command ? angleEditorFromCommand(command) : null
+  return command ? { ...angleEditorFromCommand(command), autosave: editor.autosave,
+    sessionId: editor.sessionId, localSequence: editor.localSequence } : null
 }
 
 function placeAnglePoint(editor: AngleEditor, value: ImagePoint): AngleEditor | null {

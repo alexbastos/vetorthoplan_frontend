@@ -8,3 +8,12 @@ function formatDistanceLength(lengthMm: number, number: (value: number, options:
 }
 
 export { formatDistanceLength }
+
+const measuringOptions = { ...displayOptions, minimumFractionDigits: 1, maximumFractionDigits: 1 } as const
+
+/** MeasuringLine presentation; preserve full precision in previews and API results. */
+function formatMeasuringLength(lengthMm: number, number: (value: number, options: typeof measuringOptions) => string): string {
+  return number(lengthMm, measuringOptions)
+}
+
+export { formatMeasuringLength }

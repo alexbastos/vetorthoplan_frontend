@@ -58,7 +58,7 @@ function useImageCalibration(image: CaseImage, ready: boolean, caseLocked: boole
     }
   }
   function changeMarker(marker: CalibrationMarker) {
-    if (dimensions) update(current => ({ ...current, kind: marker.kind, geometry: markerToGeometry(marker, dimensions, current.geometry) }))
+    if (dimensions) update(current => ({ ...current, kind: marker.kind, geometry: markerToGeometry(marker, dimensions, current.geometry), linePlacementRequired: false }))
   }
   function discard() {
     if (locked || isCalibrationSaveLocked(client, image.caseId, image.id)) return false

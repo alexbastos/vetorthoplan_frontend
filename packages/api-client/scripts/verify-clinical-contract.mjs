@@ -141,6 +141,83 @@ assert(schemas.TploClinicalValidation.properties?.audit?.items?.$ref === "#/comp
 assert(schemas.FinalizeImagePlanRequest.properties?.base_revision?.minimum === 1, "Finalization must require a persisted plan revision")
 
 for (const field of ["viewport", "image_transform"]) assert(schemas.PlanDocument.properties?.[field], `Plan must preserve ${field}`)
+const viewerState = schemas.PlanDocument.properties?.viewer_state
+assert(
+  viewerState?.anyOf?.some(item => item.$ref === "#/components/schemas/ViewerState") &&
+    viewerState.anyOf.some(item => item.type === "null") &&
+    !schemas.PlanDocument.required?.includes("viewer_state"),
+  "Plan document must allow an optional nullable viewer_state",
+)
+assert(
+  schemas.ViewerState.required?.includes("version") &&
+    schemas.ViewerState.required?.includes("camera") &&
+    schemas.ViewerState.required?.includes("display") &&
+    schemas.ViewerState.properties?.version?.type === "integer" &&
+    schemas.ViewerState.properties?.version?.const === 1 &&
+    schemas.ViewerState.properties?.camera?.anyOf?.some(item => item.$ref === "#/components/schemas/ViewerCamera") &&
+    schemas.ViewerState.properties?.camera?.anyOf?.some(item => item.type === "null") &&
+    schemas.ViewerState.properties?.display?.$ref === "#/components/schemas/ViewerDisplay" &&
+    schemas.ViewerState.additionalProperties === false,
+  "Viewer state must require version, nullable camera, and display",
+)
+assert(
+  schemas.ViewerCamera.additionalProperties === false &&
+    ["coordinate_space", "width_px", "height_px", "center", "scale", "reference_scale", "rotation_degrees", "mirrored"]
+      .every(field => schemas.ViewerCamera.required?.includes(field)) &&
+    schemas.ViewerCamera.properties?.coordinate_space?.const === "ORIGINAL_IMAGE_PIXELS" &&
+    schemas.ViewerCamera.properties?.width_px?.type === "integer" &&
+    schemas.ViewerCamera.properties?.width_px?.exclusiveMinimum === 0 &&
+    schemas.ViewerCamera.properties?.height_px?.type === "integer" &&
+    schemas.ViewerCamera.properties?.height_px?.exclusiveMinimum === 0 &&
+    schemas.ViewerCamera.properties?.center?.$ref === "#/components/schemas/ViewerCenter" &&
+    schemas.ViewerCamera.properties?.scale?.type === "number" &&
+    schemas.ViewerCamera.properties?.scale?.exclusiveMinimum === 0 &&
+    schemas.ViewerCamera.properties?.reference_scale?.type === "number" &&
+    schemas.ViewerCamera.properties?.reference_scale?.exclusiveMinimum === 0 &&
+    schemas.ViewerCamera.properties?.rotation_degrees?.minimum === -180 &&
+    schemas.ViewerCamera.properties?.rotation_degrees?.exclusiveMaximum === 180 &&
+    schemas.ViewerCamera.properties?.mirrored?.type === "boolean",
+  "Viewer camera must retain its coordinate space, positive dimensions, closed model, and rotation bounds",
+)
+assert(
+  schemas.ViewerCenter.additionalProperties === false &&
+    schemas.ViewerCenter.required?.includes("x") &&
+    schemas.ViewerCenter.required?.includes("y") &&
+    schemas.ViewerCenter.properties?.x?.type === "number" &&
+    schemas.ViewerCenter.properties?.y?.type === "number",
+  "Viewer center must retain its closed numeric coordinates",
+)
+assert(
+  schemas.ViewerDisplay.additionalProperties === false &&
+    schemas.ViewerDisplay.required?.includes("brightness") &&
+    schemas.ViewerDisplay.required?.includes("contrast") &&
+    schemas.ViewerDisplay.required?.includes("inverted") &&
+    schemas.ViewerDisplay.properties?.brightness?.minimum === 0 &&
+    schemas.ViewerDisplay.properties?.brightness?.maximum === 200 &&
+    schemas.ViewerDisplay.properties?.contrast?.minimum === 0 &&
+    schemas.ViewerDisplay.properties?.contrast?.maximum === 200 &&
+    schemas.ViewerDisplay.properties?.inverted?.type === "boolean",
+  "Viewer display must retain closed fields and filter bounds",
+)
+assert(
+  schemas.PlanLine.properties?.selectedQuads?.type === "array" &&
+  schemas.PlanLine.properties?.selectedQuads?.maxItems === 499 &&
+    schemas.PlanLine.properties?.selectedQuads?.items?.$ref === "#/components/schemas/SelectedQuad" &&
+    !schemas.PlanLine.required?.includes("selectedQuads") &&
+    schemas.SelectedQuad.additionalProperties === false &&
+    schemas.SelectedQuad.required?.includes("otherLineId") &&
+    schemas.SelectedQuad.required?.includes("selected") &&
+    schemas.SelectedQuad.properties?.otherLineId?.format === "uuid" &&
+    schemas.SelectedQuad.properties?.selected?.type === "integer" &&
+    schemas.SelectedQuad.properties?.selected?.minimum === 1 &&
+    schemas.SelectedQuad.properties?.selected?.maximum === 4,
+  "Plan lines must retain optional selectedQuads with bounded, closed quad entries",
+)
+assert(
+  document.paths["/api/v1/images/{image_id}/plan"]?.put?.responses?.[422]?.content?.["application/json"]?.schema?.$ref ===
+    "#/components/schemas/ErrorResponse",
+  "Plan update must declare typed ErrorResponse validation failures",
+)
 for (const name of ["PlanLine", "PlanAngle", "PlanCircle", "PlanTplo", "PlanImplant"]) {
   assert(schemas[name].properties?.visible?.default === true, `${name} must declare visibility`)
   assert(schemas[name].properties?.locked?.default === false, `${name} must declare locking`)

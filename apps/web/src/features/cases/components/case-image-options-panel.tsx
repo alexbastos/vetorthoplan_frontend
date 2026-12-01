@@ -54,17 +54,18 @@ function CaseImageOptionsPanel({ calibration: c, display, onCalibrate }: {
     </section>
     <section aria-labelledby={`${id}-display`} className="space-y-3">
       <h3 className="font-data text-[11px] font-medium" id={`${id}-display`}>{t("display")}</h3>
-      <LevelControl icon={<Sun aria-hidden="true" className="size-3.5" />} id={`${id}-brightness`} label={t("brightness")} onChange={value => display.setLevel("brightness", value)} value={settings.brightness} />
-      <LevelControl icon={<Contrast aria-hidden="true" className="size-3.5" />} id={`${id}-contrast`} label={t("contrast")} onChange={value => display.setLevel("contrast", value)} value={settings.contrast} />
+      <LevelControl icon={<Sun aria-hidden="true" className="size-3.5" />} id={`${id}-brightness`} label={t("brightness")} onChange={value => display.setLevel("brightness", value)} value={settings.brightness} onBegin={display.beginInteraction} onCommit={display.commit} />
+      <LevelControl icon={<Contrast aria-hidden="true" className="size-3.5" />} id={`${id}-contrast`} label={t("contrast")} onChange={value => display.setLevel("contrast", value)} value={settings.contrast} onBegin={display.beginInteraction} onCommit={display.commit} />
       <DisplayToggle checked={settings.inverted} label={t("invert")} onChange={display.setInverted} />
     </section>
   </div>
 }
 
-function LevelControl({ icon, id, label, value, onChange }: { icon: ReactNode; id: string; label: string; value: number; onChange: (value: number) => void }) {
+function LevelControl({ icon, id, label, value, onChange, onBegin, onCommit }: { icon: ReactNode; id: string; label: string; value: number; onChange: (value: number) => void; onBegin: () => void; onCommit: () => void }) {
   return <div className="space-y-1">
     <div className="flex items-center justify-between gap-2 text-[12px]"><label className="flex items-center gap-2 text-content-secondary" htmlFor={id}>{icon}{label}</label><output className="font-data text-[11px] tabular-nums">{value}%</output></div>
-    <input aria-valuetext={`${value}%`} className="h-5 w-full cursor-pointer accent-[var(--case-progress-label-active)] outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring" id={id} max={200} min={0} onChange={event => onChange(Number(event.target.value))} step={1} type="range" value={value} />
+    <input aria-valuetext={`${value}%`} className="h-5 w-full cursor-pointer accent-[var(--case-progress-label-active)] outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring" id={id} max={200} min={0} onChange={event => onChange(Number(event.target.value))}
+      onPointerDown={onBegin} onPointerUp={onCommit} onPointerCancel={onCommit} onKeyDown={onBegin} onKeyUp={onCommit} onBlur={onCommit} step={1} type="range" value={value} />
   </div>
 }
 

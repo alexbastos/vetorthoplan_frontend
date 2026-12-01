@@ -4,9 +4,9 @@ import { ChevronDown } from "lucide-react"
 import { useFormatter, useTranslations } from "next-intl"
 import { useId, useState } from "react"
 
-import { formatAngleDegrees } from "../lib/angle-format"
-import { formatDistanceLength } from "../lib/distance-format"
-import type { DistanceIntersection } from "../lib/distance-placement"
+import { formatCrossingAngle } from "../lib/distance-crossing-format"
+import { formatMeasuringLength } from "../lib/distance-format"
+import { distancePairKey, type DistanceIntersection, type DistanceQuadrant } from "../lib/distance-measurement-geometry"
 import type { SavedDistance } from "../lib/distance-result"
 import type { DistancePreview } from "../lib/distance-preview"
 import { segmentMeasureFor, type SegmentMeasure } from "../lib/segment-measure"
@@ -23,15 +23,18 @@ function ValuesDisclosure({ open, controls, label, onToggle }: { open: boolean; 
   </button>
 }
 
-function CaseImageDistanceValues({ distances, selectedId, selectionDisabled, onSelect, dirtyId, preview, intersections, measures, showLineNames }: {
+function CaseImageDistanceValues({ distances, selectedId, selectionDisabled, onSelect, dirtyId, preview, intersections, measures, showLineNames, onQuadrantChange, quadrantLineId }: {
   distances: readonly SavedDistance[]; selectedId: string | null; selectionDisabled: boolean; onSelect: (id: string) => void
   dirtyId?: string | null; preview?: DistancePreview | null; intersections: readonly DistanceIntersection[]
   measures?: Readonly<Record<string, SegmentMeasure>>
   showLineNames: boolean
+  onQuadrantChange?: (firstId: string, secondId: string, quadrant: DistanceQuadrant) => void
+  quadrantLineId?: string
 }) {
   const t = useTranslations("cases.workspace.distance"), format = useFormatter(), id = useId()
   const [linesOpen, setLinesOpen] = useState(false)
   const [anglesOpen, setAnglesOpen] = useState(false)
+  const [quadrantPair, setQuadrantPair] = useState<string | null>(null)
   const [visibleIntersections, setVisibleIntersections] = useState(intersectionBatchSize)
   const newPreview = preview && !distances.some(({ line }) => line.id === preview.id) ? preview : null
   const showNames = showLineNames || distances.length > 1 || Boolean(newPreview && distances.length)
@@ -51,7 +54,7 @@ function CaseImageDistanceValues({ distances, selectedId, selectionDisabled, onS
         <div className={`${valueRow} min-w-0 flex-1 bg-white/15`}>
           <span>{showNames ? t("lineLabel", { index: distances.length + 1 }) : t("previewLabel")}</span>
           <span className="sr-only">{t("previewValue")}</span>
-          <span className="shrink-0">{formatDistanceLength(newPreview.lengthMm, format.number)}</span>
+          <span className="shrink-0">{formatMeasuringLength(newPreview.lengthMm, format.number)}</span>
         </div>
         {linesDisclosure}
       </li> : null}
@@ -61,8 +64,8 @@ function CaseImageDistanceValues({ distances, selectedId, selectionDisabled, onS
         const index = lineNumbers.get(line.id) ?? 1
         const dirty = line.id === dirtyId, isPreview = preview?.id === line.id
         const measure = segmentMeasureFor(line.id, measures)
-        const value = isPreview ? formatDistanceLength(preview.lengthMm, format.number)
-          : !dirty && result.status === "available" ? formatDistanceLength(result.lengthMm, format.number) : "—"
+        const value = isPreview ? formatMeasuringLength(preview.lengthMm, format.number)
+          : !dirty && result.status === "available" ? formatMeasuringLength(result.lengthMm, format.number) : "—"
         const description = isPreview ? t("previewValue") : dirty ? t("unsavedChanges") : result.status === "unavailable"
           ? `${t("unavailable")}. ${t(`unavailableReasons.${result.reason}`)}` : null
         const savedName = line.label?.trim() || t("defaultName", { index })
@@ -88,19 +91,33 @@ function CaseImageDistanceValues({ distances, selectedId, selectionDisabled, onS
     {intersections.length ? <>
       <p className="px-2 pt-2 font-data text-[10px] text-white/70">{t("comparisonLabel")}</p>
       <ul id={`${id}-angles`} aria-label={t("comparison")}>
-        {intersections.slice(0, anglesOpen ? visibleIntersections : 1).map(({ firstId, secondId, degrees }, index) => {
+        {intersections.slice(0, anglesOpen ? visibleIntersections : 1).map(({ firstId, secondId, degrees, quadrant, sectors }, index) => {
           const a = lineNumbers.get(firstId), b = lineNumbers.get(secondId)
           if (a === undefined || b === undefined) return null
           const first = Math.min(a, b), second = Math.max(a, b)
-          return <li key={`${firstId}:${secondId}`} className="flex min-w-0 items-center">
-            <div className={`${valueRow} min-w-0 flex-1`}>
+          const pair = distancePairKey(firstId, secondId), open = quadrantPair === pair
+          const editable = Boolean(onQuadrantChange && (quadrantLineId === firstId || quadrantLineId === secondId)
+            && !distances.some(({ line }) => (line.id === firstId || line.id === secondId) && line.locked))
+          return <li key={pair} className="flex min-w-0 flex-wrap items-center">
+            <button type="button" className={`${valueRow} min-w-0 flex-1 text-left enabled:hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70`}
+              disabled={!editable} aria-expanded={open && editable} aria-controls={`${id}-quadrants-${pair}`}
+              title={t("quadrants.choose")} onClick={() => setQuadrantPair(open ? null : pair)}>
               <span aria-hidden="true">{t("comparisonPair", { first, second })}</span>
               <span className="sr-only">{t("comparisonPairName", { first, second })}</span>
-              <span className="shrink-0">{formatAngleDegrees(degrees, format.number)}</span>
-            </div>
+              <span className="shrink-0">{formatCrossingAngle(degrees, format.number)}</span>
+            </button>
             {intersections.length > 1 ? index === 0 ? <ValuesDisclosure open={anglesOpen} controls={`${id}-angles`}
               label={t(anglesOpen ? "collapseAngles" : "expandAngles")} onToggle={() => setAnglesOpen(open => !open)} />
               : <span aria-hidden="true" className="size-8 shrink-0" /> : null}
+            {open && editable && onQuadrantChange ? <div id={`${id}-quadrants-${pair}`} role="group"
+              aria-label={t("quadrants.group", { first, second })} className="grid w-full grid-cols-2 gap-1 p-2">
+              {([1, 4, 3, 2] as const).map(value => <button key={value} type="button" aria-pressed={quadrant === value}
+                aria-label={t("quadrants.option", { quadrant: value, angle: formatCrossingAngle(sectors[value - 1].sweep * 180 / Math.PI, format.number) })}
+                className="min-h-8 cursor-pointer rounded-[var(--radius-token-sm)] border border-white/15 px-2 font-data text-xs tabular-nums hover:bg-white/15 aria-pressed:bg-white/20 focus-visible:ring-2 focus-visible:ring-white/70"
+                onClick={() => onQuadrantChange(firstId, secondId, value)}>
+                <span className="text-white/60">{value} · </span>{formatCrossingAngle(sectors[value - 1].sweep * 180 / Math.PI, format.number)}
+              </button>)}
+            </div> : null}
           </li>
         })}
         {anglesOpen && intersections.length > visibleIntersections ? <li>

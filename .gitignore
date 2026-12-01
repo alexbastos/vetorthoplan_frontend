@@ -11,3 +11,8 @@ build
 .env.test.local
 .env.production.local
 coverage
+
+# Local investigation output, backups and visual QA references
+/tmp/
+/apps/web/public/imgs-pdf/
+/apps/web/public/brand/logo-curta.png

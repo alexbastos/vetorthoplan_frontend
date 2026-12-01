@@ -20,8 +20,9 @@ function resizeCircleDiameter(marker: CircleMarker, endpoint: "start" | "end", p
   const diameter = circleDiameter(marker), fixed = endpoint === "start" ? diameter.end : diameter.start
   // The opposite diameter point may be outside the image in a valid saved
   // circle. Keep that point fixed while bounding the API's center and edge.
-  const clamp = (value: number, anchor: number, maximum: number) =>
-    Math.max(Math.max(0, -anchor), Math.min(Math.min(maximum, 2 * maximum - anchor), value))
+  const clamp = (value: number, anchor: number, maximum: number) => endpoint === "start"
+    ? Math.max(-anchor, Math.min(2 * maximum - anchor, value))
+    : Math.max(Math.max(0, -anchor), Math.min(Math.min(maximum, 2 * maximum - anchor), value))
   const moving = { x: clamp(point.x, fixed.x, imageWidth - edgeInset), y: clamp(point.y, fixed.y, imageHeight - edgeInset) }
   return endpoint === "start" ? circleFromDiameter(moving, fixed) : circleFromDiameter(fixed, moving)
 }
@@ -83,10 +84,15 @@ function moveCircleMarker(
   imageHeight: number,
   edgeInset = 1,
 ): CircleMarker {
+  if (marker.edge) {
+    const dx = Math.max(-Math.min(marker.center.x, marker.edge.x),
+      Math.min(imageWidth - edgeInset - Math.max(marker.center.x, marker.edge.x), point.x - origin.x))
+    const dy = Math.max(-Math.min(marker.center.y, marker.edge.y),
+      Math.min(imageHeight - edgeInset - Math.max(marker.center.y, marker.edge.y), point.y - origin.y))
+    return { ...marker, center: { x: marker.center.x + dx, y: marker.center.y + dy },
+      edge: { x: marker.edge.x + dx, y: marker.edge.y + dy } }
+  }
   const diameter = circleDiameter(marker)
-  // The two diameter controls must remain usable by the subsequent LINE tool.
-  // Some legacy references exceed the entire matrix: preserve those until the
-  // user explicitly adjusts their endpoints instead of silently shrinking them.
   if (Math.abs(diameter.end.x - diameter.start.x) > imageWidth - edgeInset
     || Math.abs(diameter.end.y - diameter.start.y) > imageHeight - edgeInset) return marker
   const moved = moveLineMarker({ kind: "line", ...diameter }, origin, point, imageWidth, imageHeight, edgeInset)

@@ -16,9 +16,12 @@ const requests = new WeakMap<QueryClient, Map<string, Promise<ImageDeletionState
 // allow an explicit DELETE to decide, while local active transfers stay in cancellation.
 const eligible = new Set<CaseImage["status"]>(["PENDING_UPLOAD", "QUARANTINED", "READY", "REJECTED", "FAILED", "CANCELLED"])
 const activePhase = (phase?: string) => phase === "checking" || phase === "requesting" || phase === "cancelling" || phase === "deleting" || phase === "renaming" || phase === "saving" || phase === "uncertain"
-function isImageDeletionLocked(client: QueryClient, caseId: string, imageId: string): boolean {
+function isImageDeletionBlocking(client: QueryClient, caseId: string, imageId: string): boolean {
   const state = client.getQueryData<ImageDeletionState>(keys.imageDeletion(caseId, imageId))
-  return isCaseDeletionLocked(client, caseId) || isCalibrationSaveLocked(client, caseId, imageId) || activePhase(state?.phase) || state?.phase === "deleted"
+  return isCaseDeletionLocked(client, caseId) || activePhase(state?.phase) || state?.phase === "deleted"
+}
+function isImageDeletionLocked(client: QueryClient, caseId: string, imageId: string): boolean {
+  return isImageDeletionBlocking(client, caseId, imageId) || isCalibrationSaveLocked(client, caseId, imageId)
 }
 function canDeleteCaseImage(image: CaseImage): boolean { return eligible.has(image.status) }
 
@@ -102,5 +105,5 @@ async function remove(client: QueryClient, identity: ImageIngestionIdentity, opt
     return publish({ phase: before.phase === "uncertain" ? "uncertain" : "error", message: error instanceof ImageReadError && error.code === "INVALID_RESPONSE" ? "invalidResponse" : error instanceof ImageReadError && error.code === "ACCESS_DENIED" ? "accessDenied" : "unavailable" })
   }
 }
-export { canDeleteCaseImage, IDLE_DELETION, isImageDeletionLocked, requestImageDeletion }
+export { canDeleteCaseImage, IDLE_DELETION, isImageDeletionBlocking, isImageDeletionLocked, requestImageDeletion }
 export type { ImageDeletionState }

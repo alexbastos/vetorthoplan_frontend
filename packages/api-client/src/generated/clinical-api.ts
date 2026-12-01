@@ -1303,6 +1303,31 @@ export interface components {
              * @constant
              */
             schema_version: 1;
+            /**
+             * @description Estado visual compartilhado. Envie null para limpar. A omissão é permitida somente se ainda não houver estado salvo.
+             * @example {
+             *       "camera": {
+             *         "center": {
+             *           "x": 800,
+             *           "y": 600
+             *         },
+             *         "coordinate_space": "ORIGINAL_IMAGE_PIXELS",
+             *         "height_px": 1000,
+             *         "mirrored": true,
+             *         "reference_scale": 0.5,
+             *         "rotation_degrees": 90,
+             *         "scale": 0.5,
+             *         "width_px": 2000
+             *       },
+             *       "display": {
+             *         "brightness": 120,
+             *         "contrast": 80,
+             *         "inverted": false
+             *       },
+             *       "version": 1
+             *     }
+             */
+            viewer_state?: components["schemas"]["ViewerState"] | null;
             viewport?: components["schemas"]["PlanViewport"];
             image_transform?: components["schemas"]["PlanImageTransform"];
             /** Calibration */
@@ -1463,6 +1488,11 @@ export interface components {
              * @default false
              */
             locked: boolean;
+            /**
+             * Selectedquads
+             * @description Preferências recíprocas de exibição entre linhas do mesmo plano.
+             */
+            selectedQuads?: components["schemas"]["SelectedQuad"][];
             /** @description Resultado calculado pelo backend; valores do cliente são ignorados. */
             measurement?: components["schemas"]["PlanDerivedMeasurement"] | null;
         };
@@ -1673,6 +1703,16 @@ export interface components {
             /** Base Revision */
             base_revision: number;
             document: components["schemas"]["PlanDocument"];
+        };
+        /** SelectedQuad */
+        SelectedQuad: {
+            /**
+             * Otherlineid
+             * Format: uuid
+             */
+            otherLineId: string;
+            /** Selected */
+            selected: number;
         };
         /**
          * TploAdditionalMeasurementInput
@@ -2008,6 +2048,53 @@ export interface components {
              * @description Tipo estável de validação, por exemplo greater_than
              */
             type: string;
+        };
+        /** ViewerCamera */
+        ViewerCamera: {
+            /**
+             * Coordinate Space
+             * @constant
+             */
+            coordinate_space: "ORIGINAL_IMAGE_PIXELS";
+            /** Width Px */
+            width_px: number;
+            /** Height Px */
+            height_px: number;
+            center: components["schemas"]["ViewerCenter"];
+            /** Scale */
+            scale: number;
+            /** Reference Scale */
+            reference_scale: number;
+            /** Rotation Degrees */
+            rotation_degrees: number;
+            /** Mirrored */
+            mirrored: boolean;
+        };
+        /** ViewerCenter */
+        ViewerCenter: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** ViewerDisplay */
+        ViewerDisplay: {
+            /** Brightness */
+            brightness: number;
+            /** Contrast */
+            contrast: number;
+            /** Inverted */
+            inverted: boolean;
+        };
+        /** ViewerState */
+        ViewerState: {
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+            camera: components["schemas"]["ViewerCamera"] | null;
+            display: components["schemas"]["ViewerDisplay"];
         };
     };
     responses: never;
@@ -3052,13 +3139,13 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Validation Error */
+            /** @description Unprocessable Entity */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

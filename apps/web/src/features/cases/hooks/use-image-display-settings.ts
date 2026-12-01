@@ -13,21 +13,24 @@ type ImageDisplaySettings = { brightness: number; contrast: number; inverted: bo
   hiddenCircleValues?: string[]; hiddenLandmarksValue?: boolean; circleMeasures?: Record<string, CircleMeasure>; segmentMeasures?: Record<string, SegmentMeasure> }
 const DEFAULT_IMAGE_DISPLAY: ImageDisplaySettings = { brightness: 100, contrast: 100, inverted: false, mirrored: false }
 
-function useImageDisplaySettings(caseId: string, imageId: string) {
+function useImageDisplaySettings(caseId: string, imageId: string, visual?: { commit: () => void; interaction: (active: boolean) => void }) {
   const client = useQueryClient()
   const stored = useWorkspaceCacheValue<ImageDisplaySettings>("image-display-settings", caseId, imageId)
   const scope = useRef({ client, caseId, imageId })
   scope.current = { client, caseId, imageId }
-  function update(change: Partial<ImageDisplaySettings>) {
+  function update(change: Partial<ImageDisplaySettings>, commit = false) {
     if (scope.current.client !== client || scope.current.caseId !== caseId || scope.current.imageId !== imageId
       || !client.getQueryState(keys.imageDisplaySettings(caseId, imageId)) || isPlanImageDeleted(client, { caseId, imageId })) return
     client.setQueryData<ImageDisplaySettings>(keys.imageDisplaySettings(caseId, imageId), current => ({ ...DEFAULT_IMAGE_DISPLAY, ...current, ...change }))
+    if (commit) visual?.commit()
   }
   function setLevel(field: "brightness" | "contrast", value: number) {
     if (Number.isFinite(value)) update({ [field]: Math.max(0, Math.min(200, value)) })
   }
   return { settings: { ...DEFAULT_IMAGE_DISPLAY, ...stored }, setLevel,
-    setInverted: (value: boolean) => update({ inverted: value }),
+    beginInteraction: () => visual?.interaction(true),
+    commit: () => { visual?.interaction(false); visual?.commit() },
+    setInverted: (value: boolean) => update({ inverted: value }, true),
     setMirrored: (value: boolean) => update({ mirrored: value }),
     setLandmarksValueVisible: (visible: boolean) => update({ hiddenLandmarksValue: !visible }),
     setDistanceValueVisible: (id: string, visible: boolean) => {
@@ -54,7 +57,7 @@ function useImageDisplaySettings(caseId: string, imageId: string) {
       const measures = client.getQueryData<ImageDisplaySettings>(keys.imageDisplaySettings(caseId, imageId))?.circleMeasures ?? {}
       update({ circleMeasures: { ...measures, [id.toLowerCase()]: measure } })
     },
-    reset: () => update(DEFAULT_IMAGE_DISPLAY),
+    reset: () => update(DEFAULT_IMAGE_DISPLAY, true),
   }
 }
 

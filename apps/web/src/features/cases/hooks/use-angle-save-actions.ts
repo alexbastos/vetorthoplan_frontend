@@ -7,6 +7,8 @@ import { useEffect, useRef } from "react"
 import { toast } from "@/lib/notifications"
 import { isAngleCommand } from "../schemas/image-plan-command.schema"
 import type { ImageAngleState } from "./use-image-angle"
+import { angleEditorHasChanges } from "../lib/angle-editor"
+import { useMeasurementAutosave } from "./use-measurement-autosave"
 
 // Remain mounted while acknowledgement clears the editor. Checking delegates
 // to recovery: it already reports the outcome and never replays the write.
@@ -19,14 +21,15 @@ function useAngleSaveActions(angle: ImageAngleState, identity: { caseId: string;
   const current = () => mounted.current && scope.current.client === client
     && scope.current.caseId === identity.caseId && scope.current.imageId === identity.imageId
 
-  async function submit(checkOnly: boolean) {
+  async function submit(checkOnly: boolean, automatic = false) {
     if (!current() || pending.current) return
     const deleting = angle.editor?.kind === "angle-delete" || angle.command()?.kind === "angle-delete"
     pending.current = true
     try {
-      const result = await (checkOnly ? angle.recovery.check() : angle.submit())
+      const result = await (checkOnly ? angle.recovery.check() : angle.submit(automatic))
       if (!result || !current() || result.code === "CLINICAL_CONTEXT_CHANGED") return
       if (result.phase === "saved" && isAngleCommand(result.edit)) {
+        if (automatic) return result
         onSaved(result.edit.id)
         if (!checkOnly) {
           if (result.code === "ANGLE_ALREADY_REMOVED") toast.info(t("recovery.alreadyRemoved"), { description: t("recovery.alreadyRemovedDescription") })
@@ -46,7 +49,8 @@ function useAngleSaveActions(angle: ImageAngleState, identity: { caseId: string;
     } finally { pending.current = false }
   }
 
-  return { save: () => submit(false), check: () => submit(true) }
+  const autosave = useMeasurementAutosave("angle", angle, () => submit(false, true), angleEditorHasChanges)
+  return { ...autosave, save: () => submit(false), check: () => submit(true) }
 }
 
 export { useAngleSaveActions }

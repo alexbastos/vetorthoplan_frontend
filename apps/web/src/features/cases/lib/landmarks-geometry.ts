@@ -4,6 +4,11 @@ import { LANDMARK_POINT_NAMES } from "./landmarks-editor"
 import { imagePointToNormalized, imagePointToPixels, type ImageDimensions } from "./image-point-space"
 
 type LandmarksGeometry = Omit<TploLandmarksInput, "method">
+const LANDMARK_SEGMENTS = [
+  ["plateau_cranial", "plateau_caudal", "plateau"],
+  ["intercondylar_midpoint", "talus_center", "mechanical-axis"],
+] as const
+type LandmarksSegment = typeof LANDMARK_SEGMENTS[number][2]
 
 function mapLandmarks(geometry: LandmarksGeometry, map: (point: ImagePoint) => ImagePoint): LandmarksGeometry {
   return {
@@ -37,5 +42,5 @@ function landmarksGeometryIsValid(geometry: LandmarksGeometry, { widthPx, height
       && geometry[key].x >= 0 && geometry[key].x <= widthPx && geometry[key].y >= 0 && geometry[key].y <= heightPx)
 }
 
-export { landmarksInPixels, landmarksInNormalized, landmarksGeometryIsValid }
-export type { LandmarksGeometry }
+export { LANDMARK_SEGMENTS, landmarksInPixels, landmarksInNormalized, landmarksGeometryIsValid }
+export type { LandmarksGeometry, LandmarksSegment }

@@ -31,6 +31,7 @@ function hasPlanDraft(client: QueryClient, caseId: string, imageId?: string, exc
     const receipt = query.state.data as ImagePlanSaveState | undefined
     if (!receipt || receipt.phase === "idle" || receipt.phase === "saved") return false
     const owner = imagePlanSaveOwner(receipt)
+    if (owner === "viewer") return false
     return owner !== null && owner !== excluding
   })
 }

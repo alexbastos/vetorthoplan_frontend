@@ -3,6 +3,38 @@
 Consolidado em 06/11/2026. As decisões abaixo descrevem o código entregue;
 o aceite completo autenticado, visual e de infraestrutura continua separado.
 
+Verificação geral antes do commit em 01/12/2026: tipos web/SDK, checksums do
+contrato e lint suplementar de 127 arquivos novos/alterados aprovados. A execução
+completa dos testes web, usando a transformação TypeScript necessária aos módulos
+atuais, terminou com **793 aprovados e 49 falhas em 842 testes**. Há pendências de
+atualização dos harnesses/expectativas: 34 em `tplo-confirmation`, 11 no workspace
+de calibração e uma em cada arquivo `cases-repository`, `distance-draft`,
+`distance-line-interaction` e `distance-plan-bff`. A revisão dirigida da calibração
+permanece em 247 testes distintos aprovados, conforme seu
+[registro](./calibration-vpop-review-2026-12-01.md). Esse resultado não declara
+a suíte geral verde nem autoriza release/aceite remoto.
+
+O build de produção (`next build --no-lint`) também foi aprovado, com lint
+suplementar executado separadamente. Foi necessário definir `APP_ORIGIN` como
+`https://example.com` apenas no processo de validação: a origem HTTP local é
+rejeitada em produção. Nenhum arquivo de ambiente foi alterado; esse resultado
+não valida a configuração de implantação.
+
+Atualização de 30/11/2026: contrato canônico sincronizado com o commit
+`407339c1de073f4ea3cef2e68bcfd7ba0facc291`, 27 caminhos, 33 operações,
+73 schemas e 181 referências; SHA-256
+`b5a412e364fedcee272b078c18f83030dae04666576c317ced62741be10214c5`.
+As fontes históricas citadas abaixo continuam preservadas.
+
+O frontend/BFF aceita `selectedQuads` e o novo `viewer_state` estritos. A integração
+visual salva câmera/filtros pelo writer existente, restaura a pose absoluta e
+limpa o campo no Reload, com prioridade para rascunhos clínicos e recuperação
+sem rebase automático. Resultados e revisão clínica permanecem sob autoridade
+do backend. Validação local: 55 testes distintos, TypeScript web/SDK e verificador
+de contrato aprovados. Ainda faltam PUT/GET/reabertura autenticados e aceite visual
+pelo usuário; nenhum plano real foi escrito nesta implementação. Detalhes e
+pendências no [plano de navegação, seção 6.2](./viewer-navigation-gestures-implementation-plan.md#62-decisão-de-persistência-e-nota-para-alinhamento-remoto).
+
 ## Ambiente e contratos
 
 A origem configurável da API clínica é

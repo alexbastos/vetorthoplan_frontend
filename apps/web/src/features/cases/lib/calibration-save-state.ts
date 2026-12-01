@@ -11,6 +11,7 @@ type ImagePlanSaveState = {
   edit?: SavePlanEditInput
   code?: string
   currentRevision?: number
+  visualBaseline?: string
 }
 // Compatibility name for the existing calibration UI. The receipt and its lock
 // are shared by calibration, quality and all measurement commands.
@@ -39,7 +40,7 @@ function imagePlanSaveOwner(receipt?: ImagePlanSaveState) {
 
 function imagePlanSaveSection(receipt?: ImagePlanSaveState): "tools" | "calibration" {
   const owner = imagePlanSaveOwner(receipt)
-  return owner === "distance" || owner === "angle" || owner === "circle" || owner === "landmarks" || owner === "tplo" ? "tools" : "calibration"
+  return owner === "distance" || owner === "angle" || owner === "circle" || owner === "landmarks" || owner === "tplo" || owner === "history" ? "tools" : "calibration"
 }
 
 export { IDLE_CALIBRATION_SAVE, isCalibrationSaveLocked, isPlanImageDeleted, imagePlanSaveCommand, imagePlanSaveOwner, imagePlanSaveSection }

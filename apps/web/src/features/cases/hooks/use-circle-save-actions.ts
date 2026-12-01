@@ -6,6 +6,8 @@ import { useEffect, useRef } from "react"
 
 import { toast } from "@/lib/notifications"
 import { isCircleCommand } from "../schemas/image-plan-command.schema"
+import { circleEditorHasChanges } from "../lib/circle-editor"
+import { useMeasurementAutosave } from "./use-measurement-autosave"
 import type { CircleDeleteCommand, ImageCircleState } from "./use-image-circle"
 
 function useCircleSaveActions(circle: ImageCircleState, identity: { caseId: string; imageId: string }, onSaved: (id: string) => void) {
@@ -18,14 +20,15 @@ function useCircleSaveActions(circle: ImageCircleState, identity: { caseId: stri
   const current = () => mounted.current && scope.current.client === client && scope.current.generation === generation
     && scope.current.caseId === identity.caseId && scope.current.imageId === identity.imageId
 
-  async function submit(checkOnly: boolean, expectedDeletion?: CircleDeleteCommand) {
+  async function submit(checkOnly: boolean, expectedDeletion?: CircleDeleteCommand, automatic = false) {
     if (!current() || pending.current) return
     const deleting = Boolean(expectedDeletion || circle.editor?.kind === "circle-delete")
     pending.current = true
     try {
-      const result = await (checkOnly ? circle.recovery.check() : circle.submit(expectedDeletion))
+      const result = await (checkOnly ? circle.recovery.check() : circle.submit(expectedDeletion, automatic))
       if (!result || !current() || result.code === "CLINICAL_CONTEXT_CHANGED") return
       if (result.phase === "saved" && isCircleCommand(result.edit)) {
+        if (automatic) return result
         onSaved(result.edit.id)
         if (!checkOnly) {
           if (result.code === "CIRCLE_ALREADY_REMOVED") toast.info(t("recovery.alreadyRemoved"), { description: t("recovery.alreadyRemovedDescription") })
@@ -45,7 +48,8 @@ function useCircleSaveActions(circle: ImageCircleState, identity: { caseId: stri
     } finally { pending.current = false }
   }
 
-  return { save: (expectedDeletion?: CircleDeleteCommand) => submit(false, expectedDeletion), check: () => submit(true) }
+  const autosave = useMeasurementAutosave("circle", circle, () => submit(false, undefined, true), circleEditorHasChanges)
+  return { ...autosave, save: (expectedDeletion?: CircleDeleteCommand) => submit(false, expectedDeletion), check: () => submit(true) }
 }
 
 export { useCircleSaveActions }

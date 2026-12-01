@@ -46,6 +46,7 @@ function CaseImageCalibrationPanel({ calibration: c, interactionBlocked = false,
           <CasePanelChoice active={editor.kind === "line"} label={t("line")} onClick={() => c.changeKind("line")}><Ruler aria-hidden="true" /></CasePanelChoice>
           <CasePanelChoice active={editor.kind === "circle"} label={t("circle")} onClick={() => c.changeKind("circle")}><Circle aria-hidden="true" /></CasePanelChoice>
         </div>
+        {editor.linePlacementRequired ? <p className="mt-3 text-[12px] leading-5 text-description" role="status">{t("remote.linePlacementRequired")}</p> : null}
         <CalibrationReferenceSize disabled={!c.canEdit} editor={editor} onReferenceChange={c.changeReference} onUnitChange={c.changeUnit} />
         {!c.marker ? <Button className="mt-3 w-full" onClick={onPlace} size="sm" type="button" variant="secondary"><Crosshair aria-hidden="true" />{t("remote.place")}</Button> : null}
       </fieldset>

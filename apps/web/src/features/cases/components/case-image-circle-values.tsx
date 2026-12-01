@@ -4,7 +4,7 @@ import { CircleAlert, LockKeyhole } from "lucide-react"
 import { useFormatter, useTranslations } from "next-intl"
 import { useId } from "react"
 
-import { formatDistanceLength as formatCircleLength } from "../lib/distance-format"
+import { formatMeasuringLength as formatCircleLength } from "../lib/distance-format"
 import { DEFAULT_CIRCLE_MEASURE, circleMeasureFor, isCircleValues, type CircleMeasure, type SavedCircle } from "../lib/circle-result"
 import type { CirclePreview } from "../lib/circle-preview"
 

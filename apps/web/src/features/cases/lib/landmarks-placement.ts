@@ -44,7 +44,7 @@ function landmarksPlacementInPixels(placement: LandmarksPlacementState | undefin
 function landmarksPlacementFromKeyboard(
   placement: LandmarksPlacementState,
   cursor: ImagePoint | null,
-  event: { key: string; shiftKey: boolean },
+  event: { key: string; shiftKey: boolean; delta?: ImagePoint },
   dimensions: ImageDimensions,
   mirrored: boolean,
 ): ImagePoint | null {
@@ -68,8 +68,8 @@ function landmarksPlacementFromKeyboard(
   }
 
   return {
-    x: Math.max(0, Math.min(widthPx, origin.x + dx)),
-    y: Math.max(0, Math.min(heightPx, origin.y + dy)),
+    x: Math.max(0, Math.min(widthPx, origin.x + (event.delta?.x ?? dx))),
+    y: Math.max(0, Math.min(heightPx, origin.y + (event.delta?.y ?? dy))),
   }
 }
 

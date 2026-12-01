@@ -563,8 +563,11 @@
     "imagesUnavailable": { "title": "Radiographs unavailable", "description": "You can review the case details. Radiograph viewing will be available soon." },
     "upload": { "add": "Add files", "invalid": "Select DICOM, JPEG, PNG, PDF, or MP4 files up to 50 MB each.", "success": "Files added to the case", "unavailable": "Upload will be available after server integration.", "error": "Unable to add the files." },
     "imageState": { "processingTitle": "Preparing radiograph", "processingDescription": "The image is being processed. Calibration will be available once the preview is ready.", "unavailableTitle": "Unable to view this radiograph", "dicomDescription": "The DICOM viewer is not available in this version yet. The original file remains linked to the case.", "invalidDescription": "This file could not be decoded as an image. Check the file and try uploading it again." },
-    "viewer": { "keyboardHint": "Calibration reference. Arrow keys move; Alt and arrows resize; Shift increases the step.", "region": "Radiograph viewer", "tools": "Viewing tools", "mark": "Mark reference", "pan": "Move image", "zoomOut": "Zoom out", "zoomIn": "Zoom in", "fit": "Fit to screen", "fullscreen": "Full screen", "exitFullscreen": "Exit full screen", "imageAlt": "Radiograph {name}", "panHint": "Drag to move the image", "markHint": "Drag over the marker to define the reference", "lineEditHint": "Drag an endpoint to adjust or the line to move", "circleEditHint": "Drag an endpoint to resize or the circle to move" },
+    "viewer": {"history": {"undo": "Undo", "redo": "Redo", "unavailable": "History is currently unavailable.", "pending": "Wait for the current operation.", "uncertain": "Check the save before continuing with history.", "error": "History could not be completed. Your adjustments have been preserved.", "conflict": "The plan changed. Check the save before continuing.", "check": "Check save", "retry": "Try again", "discard": "Close recovery"}, "keyboardHint": "Calibration reference. Arrow keys move by 5 screen pixels; Alt and arrows resize. Release the arrows to finish; Escape cancels.", "region": "Radiograph viewer", "tools": "Viewing tools", "navigationHint": "Drag the background to navigate. Move image also enables navigation over a marking. With the viewer focused, + and − adjust zoom; with no selected marking, arrow keys move the view by 5 screen pixels. Comma and period rotate by 1°; during active TPLO clinical rotation, they adjust the fragment. Release the keys to finish.", "rotationValue": "{degrees}°", "rotateHint": "Drag the dial to rotate the image. Use the arrow keys to adjust by 1°.", "rotate": "Rotate image", "mark": "Mark reference", "pan": "Move image", "zoomOut": "Zoom out", "zoomIn": "Zoom in", "fit": "Fit to screen", "reload": "Reload viewer", "reloadHint": "Restart planning: remove calibration and all markings for this image.", "resetSaving": "Restarting planning…", "resetUncertain": "Check whether planning was reset before continuing.", "resetConflict": "The plan changed. The reset was not confirmed; your adjustments have been preserved.", "resetError": "Planning could not be reset. Your adjustments have been preserved.", "zoomControls": "Zoom controls", "zoomValue": "Zoom: {percent}%", "fullscreen": "Full screen", "exitFullscreen": "Exit full screen", "imageAlt": "Radiograph {name}", "loading": "Loading viewer…", "unavailable": "Unable to open the viewer", "unavailableDescription": "Your adjustments have been preserved. Try again to continue.", "retry": "Try again", "panHint": "Toggle navigation over markings", "markHint": "Drag over the marker to define the reference", "lineEditHint": "Drag an endpoint to adjust or the line to move", "circleEditHint": "Drag an endpoint to resize or the circle to move", "interactionTools": "Interaction tools", "selectAdjust": "Select and adjust", "download": "Download X-ray as JPG", "downloadHint": "Download the displayed view with annotations as JPG", "downloadError": "Could not download the image. Try the download button again.", "visualState": {"unsaved": "Unsaved view changes.", "saving": "Saving view…", "waiting": "Waiting for edits to finish before saving the view.", "incompatible": "Incompatible view state. Saved data will be preserved.", "conflict": "The view changed on the server. Check before saving.", "uncertain": "The view save could not be confirmed.", "error": "Could not save the view.", "save": "Save view", "check": "Check save", "retry": "Try again", "discard": "Use saved view"}},
     "image": {
+      "visualNavigationBlocked": "Resolve the view save before leaving.",
+      "visualChanges": "View",
+      "visualUnsaved": "Framing or filters changed",
       "title": "Image",
       "calibration": "Calibration",
       "calibrated": "Calibrated image",
@@ -593,6 +596,8 @@
         "end": "End"
       },
       "distance": {
+        "quadrants": {"choose": "Choose crossing quadrant", "group": "Crossing quadrant between lines {first} and {second}", "option": "Quadrant {quadrant}: {angle}"},
+        "autosave": { "previousConfirmedTitle": "Previous save confirmed", "previousConfirmed": "Your latest adjustments still need to be saved." },
         "title": "Distance",
         "move": "Move line",
         "list": "Saved distances",
@@ -689,7 +694,7 @@
         "readErrorDescription": "The current plan could not be verified. Your adjustments were preserved. Use Check plan to read it again before saving.",
         "drawHint": "Drag on the image to draw the distance, or place a line in the center.",
         "adjustHint": "Choose the line or an endpoint to adjust with arrow keys. Shift increases the step. You can also drag on the image.",
-        "keyboardHint": "Distance editing. Arrow keys adjust the selected part; Shift increases the step. Alt and arrows adjust the end point when the whole line is selected. Escape cancels the current gesture.",
+        "keyboardHint": "Distance editing. Arrow keys adjust the selected part by 5 screen pixels; release to finish. Alt and arrows adjust the end point when the whole line is selected. Escape cancels the current gesture.",
         "planChanged": "The plan has changed. Load saved discards your adjustments and opens the current version.",
         "empty": "No saved distances for this radiograph.",
         "unavailable": "Measurement unavailable",
@@ -765,7 +770,7 @@
           "endHint": "Place the end point away from the vertex.",
           "keyboardHint": "{step} Enter positions all three points in the center. Escape cancels only the current gesture.",
           "new": "New angle",
-          "newTip": "Starts another angle. Finish or cancel the current changes first.",
+          "newTip": "Starts another angle after the current changes have been saved.",
           "center": "Place in center",
           "centerTip": "Places all three points in the image center for adjustment with the keyboard or by dragging.",
           "cancel": "Cancel angle creation",
@@ -791,10 +796,10 @@
         "viewer": {
           "adjust": "Adjust angle",
           "adjustHint": "Drag one of the three points, or a segment to move the angle.",
-          "keyboardHint": "Angle editing. Use 1 for the whole angle, 2 for the start point, 3 for the vertex and 4 for the end point. Arrow keys adjust the selected part; Shift increases the step. Alt and arrows adjust the end point when the whole angle is selected. Escape cancels the current gesture."
+          "keyboardHint": "Angle editing. Use 1 for the whole angle, 2 for the start point, 3 for the vertex and 4 for the end point. Arrow keys adjust the selected part by 5 screen pixels; release to finish. Alt and arrows adjust the end point when the whole angle is selected. Escape cancels the current gesture."
         },
         "finishEditingTitle": "Finish editing the angle",
-        "finishEditingDescription": "Save or cancel your changes before switching tools. If the save is uncertain, check its result first.",
+        "finishEditingDescription": "Wait for automatic saving before switching tools. If saving fails or its outcome is uncertain, use the angle recovery actions.",
         "unsavedDraft": "Unsaved angle",
         "deleteDraft": "Pending angle deletion",
         "navigationBlockedTitle": "Angle save in progress",
@@ -867,7 +872,7 @@
           "edgeHint": "Click or tap another point to define the circle edge.",
           "mark": "Position circle",
           "new": "New circle",
-          "newTip": "Starts a new circle after finishing or canceling the current edit.",
+          "newTip": "Starts another circle after the current changes have been saved.",
           "center": "Place in center",
           "centerTip": "Places an initial circle in the image center. Replaces the points of this creation in progress.",
           "cancel": "Cancel circle creation",
@@ -895,7 +900,7 @@
         "viewer": {
           "adjust": "Adjust circle",
           "adjustHint": "Drag the center to move or the edge to resize the circle.",
-          "keyboardHint": "Circle. 1 selects move and 2 selects the edge. Use the arrow keys to adjust. Shift increases the step and Alt adjusts the edge. Escape cancels the gesture."
+          "keyboardHint": "Circle. 1 selects move and 2 selects the edge. Use the arrow keys to adjust by 5 screen pixels; release to finish. Alt adjusts the edge. Escape cancels the gesture."
         },
         "unsavedDraft": "Unsaved circle",
         "deleteDraft": "Pending circle deletion",
@@ -904,7 +909,7 @@
         "readErrorTitle": "Failed to load circles",
         "readErrorDescription": "The plan for this image could not be checked. Your changes have been preserved.",
         "finishEditingTitle": "Finish editing the circle",
-        "finishEditingDescription": "Check the save or discard your changes before switching tools.",
+        "finishEditingDescription": "Wait for automatic saving before switching tools. If saving fails or its outcome is uncertain, use the circle recovery actions.",
         "recovery": {
           "region": "Circle save recovery",
           "saving": "Saving circle…",
@@ -1013,7 +1018,7 @@
           "step": "Point {index} of 4",
           "shortHint": "Click or tap the image to mark this point.",
           "resumeMarking": "Resume marking",
-          "helpTip": "Click or tap to mark. With the viewer focused, use the arrow keys to move the preview and Enter to confirm.",
+          "helpTip": "Click or tap to mark. With the viewer focused, use the arrow keys to move the preview and Enter to confirm. Once all four points are placed, changes save automatically when you leave the viewer.",
           "medialCranialTip": "Use the cranial cruciate ligament insertion as the reference for the cranial plateau point.",
           "medialCaudalTip": "Mark the caudoproximal edge of the medial tibial condyle.",
           "reviewPoints": "Review points ({count}/4 marked)",
@@ -1025,7 +1030,7 @@
           "markTip": "Activates placement on the image. Click or tap to confirm the selected point.",
           "cancel": "Discard draft",
           "cancelTip": "Cancels placement and discards only this draft. The saved plan is preserved.",
-          "keyboardHint": "Select a point. Click or tap the image to place it. With the viewer focused, arrow keys move the preview; Shift increases the step; Enter confirms; Escape cancels only the preview, keeping placed points.",
+          "keyboardHint": "Select a point. Click or tap the image to place it. With the viewer focused, arrow keys move the preview by 5 screen pixels; Enter confirms; Escape cancels only the preview, keeping placed points.",
           "readAgain": "Read saved plan again",
           "readAgainTip": "Reads the saved plan and preserves local points without resending a write."
         },
@@ -1078,12 +1083,12 @@
         },
         "viewer": {
           "adjust": "Adjust references",
-          "helpTip": "Drag a handle to adjust a point or a segment to move the set. The arrow keys adjust the selected target. Shift increases the step.",
+          "helpTip": "Drag a handle to adjust a point or a line to move only its two points. The arrow keys adjust the selected target. Shift increases the step. Changes save automatically when you leave the viewer.",
           "adjustHint": "Drag a point to adjust or a segment to move the set",
-          "keyboardHint": "Anatomical references. 1 selects the set; 2–5 select the cranial point, caudal point, intercondylar midpoint and talus center. Arrow keys adjust; Shift increases the step. Escape cancels the drag."
+          "keyboardHint": "Anatomical references. 1 selects the set; 2–5 select the cranial point, caudal point, intercondylar midpoint and talus center. Arrow keys adjust by 5 screen pixels; release to finish. Escape cancels the drag."
         },
         "finishEditingTitle": "Editing references",
-        "finishEditingDescription": "Save or discard the reference changes before calibrating the image.",
+        "finishEditingDescription": "Wait for automatic saving or discard the reference changes before calibrating the image.",
         "readErrorTitle": "Failed to load references",
         "readErrorDescription": "The saved plan could not be read. Your local changes were kept.",
         "unsavedDraft": "Unsaved reference changes",
@@ -1190,7 +1195,7 @@
         "fragment": {
           "title": "Fragment",
           "help": "Outline help",
-          "keyboardHint": "Click or tap to add vertices. With the viewer focused, use arrow keys and Enter to confirm each point; Shift increases the step. Esc cancels the preview. Finish with 3 to 500 points.",
+          "keyboardHint": "Click or tap to add vertices. With the viewer focused, use arrow keys and Enter to confirm each point; the step is 5 screen pixels. Esc cancels the preview. Finish with 3 to 500 points.",
           "adjustHint": "Select a vertex in the viewer or list and drag to adjust it. Arrow keys move the selected vertex. Insert adds a midpoint on the following segment, ready to adjust.",
           "progress": "{count} of 500 points",
           "hint": "Mark the outline in sequence and finish with at least 3 points.",
@@ -1224,7 +1229,7 @@
           "center": "Center",
           "edge": "Edge",
           "hint": "Click or tap the image to mark this point.",
-          "keyboardHint": "With the viewer focused, use the arrow keys to position the preview and Enter to confirm each point. Shift moves ten pixels. Esc cancels the preview.",
+          "keyboardHint": "With the viewer focused, use the arrow keys to position the preview and Enter to confirm each point. The step is 5 screen pixels. Esc cancels the preview.",
           "mark": "Place point",
           "adjust": "Adjust",
           "centerTip": "Moves the center and edge together, keeping the cut size. The fragment stays at its origin.",
@@ -1268,8 +1273,8 @@
         },
         "viewer": {
           "adjust": "Adjust osteotomy",
-          "adjustHint": "Drag the cut or its points. Arrow keys adjust the target; Shift increases the step. Esc cancels the gesture.",
-          "keyboardHint": "Use 1 for the group, 2 for the center, 3 for the edge and 4 for the fragment. Arrow keys move the target, Shift uses ten pixels. Release the arrows to commit; Esc cancels.",
+          "adjustHint": "Drag the cut or its points. Arrow keys adjust the target by 5 screen pixels. Esc cancels the gesture.",
+          "keyboardHint": "Use 1 for the group, 2 for the center, 3 for the edge and 4 for the fragment. Arrow keys move the target by 5 screen pixels. Release the arrows to commit; Esc cancels.",
           "pickHint": "Click or tap an osteotomy to select it.",
           "diameterInvalid": "Enter a valid diameter with a confirmed scale.",
           "diameterOutside": "This diameter does not fit in the chosen direction. Adjust the center or edge direction."
@@ -1405,6 +1410,7 @@
         "limit": "Use a measurement greater than zero, up to 1,000 cm (10,000 mm).", "help": "How to adjust",
         "about": "About calibration", "sizeHelpLabel": "About the actual size", "sizeHelp": "Select the known reference length or diameter on the ruler. For an exact size or a value outside 0 to 10 cm, use Other value and choose mm or cm.",
         "place": "Place reference", "reposition": "Reposition reference", "save": "Save calibration",
+        "linePlacementRequired": "Both endpoints must fit inside the image to use Line. Move the circle by its body and try again; its current diameter has been preserved. If it cannot fit, adjust the reference explicitly.",
         "keyboard": "In the viewer: arrow keys move; Alt + arrows resize; Shift increases the step. Esc switches to moving the image.",
         "saving": "Saving calibration...", "checking": "Checking calibration...", "check": "Check save", "retry": "Try again",
         "readError": "Unable to load calibration. Try again.",

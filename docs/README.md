@@ -4,6 +4,11 @@ Este diretório mantém contratos, decisões de produto e roteiros de validaçã
 que continuam necessários. Relatórios de execução e comparações substituídas
 ficam no histórico do Git; não manter uma nova cópia a cada rodada de trabalho.
 
+Caminhos `tmp/` citados nos handoffs identificam evidências locais de investigação,
+não versionadas nem necessárias ao build. Os resultados resumidos, hashes das fontes,
+contratos e testes reproduzíveis permanecem nos arquivos do repositório; os anexos
+de referência externos precisam ser obtidos separadamente para uma nova comparação.
+
 ## Produto e arquitetura
 
 - [PRD](./prd-vetorthoplan.md): escopo, requisitos e validação clínica.
@@ -21,7 +26,14 @@ ficam no histórico do Git; não manter uma nova cópia a cada rodada de trabalh
 - [Plano de Círculo](./circle-tool-implementation-plan.md) com contrato, reaproveitamento e etapas da integração de raio, diâmetro e circunferência.
 - [Plano de Referências anatômicas](./anatomical-references-implementation-plan.md): conjunto de quatro pontos, TPA, arquitetura compartilhada e etapas de integração/aceite manual.
 - [Plano de Osteotomia e simulação TPLO](./tplo-simulation-implementation-plan.md): contrato, transformação do fragmento, tabela de correção e etapas de integração/aceite manual.
+- [Plano de navegação e gestos](./viewer-navigation-gestures-implementation-plan.md): reprodução da infraestrutura da referência com Hammer/Paper, câmera comum, seleção contextual, zoom, toque e compatibilidade com o backend.
+- [Backend — persistência do estado visual](./backend-viewer-state.md): campos, unidades, câmera/filtros, CAS, compatibilidade e aceite de reabertura.
+- [Backend — resumo das pendências de persistência](./backend-pendencias-persistencia.md): nota breve para encaminhar à equipe sobre estado visual e selectedQuads.
+- [Backend — reset completo do plano](./backend-plan-reset.md): estado vazio, invalidação clínica, CAS e aceite da ação Reload.
+- [Backend — histórico global](./backend-history-global.md): responsabilidades de persistência, CAS e resultados na restauração pelo fluxo existente.
+- [Backend — selectedQuads](./backend-selected-quads.md): campo de quadrantes entre linhas, validação, reciprocidade e round-trip.
 - [Contrato da calibração](./calibration-contract-2026-10-23.md): coordenadas, escala, revisão e restrição DICOM.
+- [Implementação VPOP da calibração](./calibration-vpop-implementation-2026-12-01.md) e [revisão técnica](./calibration-vpop-review-2026-12-01.md): evidências da referência, adaptações ao contrato e regressões corrigidas.
 - [Aceite da calibração](./calibration-acceptance-2026-10-26.md): roteiro visual e autenticado atualizado.
 - [Checklist clínico](./clinical-api-0.9.0-manual-test-checklist.md): jornada integrada, upload, duplicidade, exclusão e isolamento.
 - [Checklist OAuth](./testing/oauth-pkce-manual-test-matrix.md).
@@ -41,7 +53,8 @@ Detalhes de implementação ficam junto das features:
 | `authentication-api.audit-2026-10-22.openapi.json` | Evidência da rota de token de organização, ainda ausente do canônico de autenticação. |
 | `clinical-api.openapi.json` | Geração dos tipos clínicos e testes de contrato. |
 | `clinical-api.snapshot.json` | Proveniência, hashes e contagens validados por `verify:clinical`. |
-| `clinical-api.published-2026-10-29.openapi.json` | Fonte original exigida pelo verificador; é intencionalmente igual ao canônico atual. |
+| `clinical-api.published-2026-11-30.openapi.json` | Fonte pública usada no canônico atual, com `viewer_state` e `selectedQuads`. |
+| `clinical-api.published-2026-10-29.openapi.json` | Fonte anterior preservada para manter a proveniência do contrato de 29/10/2026. |
 | `clinical-api.published-2026-10-28.openapi.json` | Contrato anterior usado nos testes de evolução dos campos de apresentação do plano. |
 | `clinical-api.duplicate-2026-10-23.openapi.json` | Contrato original dos cálculos geométricos de calibração; usado nos testes e na reprodução da evidência. |
 
