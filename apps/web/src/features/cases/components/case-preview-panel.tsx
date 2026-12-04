@@ -1,9 +1,9 @@
 "use client"
 
-import type { WorkspacePlanReset } from "../lib/workspace-plan-reset"
+import type { WorkspacePlanSaving } from "../lib/workspace-plan-saving"
 import type { WorkspaceHistory } from "../lib/workspace-history"
 import type { WorkspaceViewerState } from "../lib/workspace-viewer-state"
-import { ViewerVisualStateControls } from "./viewer-visual-state-controls"
+import { ViewerNotifications } from "./viewer-notifications"
 import type { ViewerCameraStore } from "../lib/viewer-camera-store"
 import { FileWarning, RefreshCw } from "lucide-react"
 import { useTranslations } from "next-intl"
@@ -15,6 +15,7 @@ import type { CaseImagePreviewState } from "../hooks/use-case-image-preview"
 import { ImagePreviewError } from "../services/image-preview-api"
 import type { CaseImage } from "../types/case-image"
 import type { ViewerEditor } from "../lib/viewer-editor"
+import type { ViewerScenePicking } from "../lib/scene-selection"
 import type { ViewerTploSimulation } from "../lib/tplo-preview"
 import type { DistanceOverlayData } from "../lib/distance-overlay-layout"
 import type { LandmarksOverlayData } from "../lib/landmarks-overlay-layout"
@@ -23,20 +24,28 @@ import type { AngleOverlayData } from "../lib/angle-overlay-layout"
 import type { TploOverlayData } from "../lib/tplo-overlay-layout"
 import type { DistanceMeasurementGeometry } from "../lib/distance-measurement-geometry"
 import { DEFAULT_IMAGE_DISPLAY, type ImageDisplaySettings } from "../hooks/use-image-display-settings"
+import type { DistancePlacementReader } from "../lib/distance-creation-placement"
 import { CaseImageViewer } from "./case-image-viewer"
 import { ViewerEditorControls, type ViewerContextControls } from "./viewer-toolbar"
 
-function CasePreviewPanel({ calibrationFitRequest, viewerState, planReset, history, cameraStore, image, preview, editor, interactionContext, distanceOverlay, angleOverlay, circleOverlay, landmarksOverlay, tploOverlay, onMeasurementGeometryReady, simulation, display = DEFAULT_IMAGE_DISPLAY, interactionNotice, editorControls, contextControls }: { calibrationFitRequest?: { consume: () => boolean }; viewerState?: WorkspaceViewerState; planReset?: WorkspacePlanReset; history?: WorkspaceHistory; cameraStore?: ViewerCameraStore; image: CaseImage; preview: CaseImagePreviewState; editor: ViewerEditor; interactionContext?: object; distanceOverlay?: DistanceOverlayData; angleOverlay?: AngleOverlayData; circleOverlay?: CircleOverlayData; landmarksOverlay?: LandmarksOverlayData; tploOverlay?: TploOverlayData; onMeasurementGeometryReady?: (geometry: DistanceMeasurementGeometry | null) => void; simulation?: ViewerTploSimulation | null; display?: ImageDisplaySettings; interactionNotice?: ReactNode; editorControls?: ReactNode; contextControls?: ViewerContextControls }) {
+function CasePreviewPanel(props: Parameters<typeof CasePreviewContent>[0]) {
+  return <>
+    <ViewerNotifications planSaving={props.planSaving} viewerState={props.viewerState} history={props.history} />
+    <CasePreviewContent {...props} />
+  </>
+}
+
+function CasePreviewContent({ panelMenu, calibrationFitRequest, onDistancePlacementReady, viewerState, planSaving, onReload, history, cameraStore, image, preview, editor, scenePicking, interactionContext, distanceOverlay, angleOverlay, circleOverlay, landmarksOverlay, tploOverlay, onMeasurementGeometryReady, simulation, display = DEFAULT_IMAGE_DISPLAY, interactionNotice, editorControls, contextControls }: { panelMenu?: ReactNode; calibrationFitRequest?: { consume: () => boolean; onApplied?: () => void }; onDistancePlacementReady?: (read: DistancePlacementReader | null) => void; viewerState?: WorkspaceViewerState; planSaving?: WorkspacePlanSaving; onReload?: () => Promise<boolean>; history?: WorkspaceHistory; cameraStore?: ViewerCameraStore; image: CaseImage; preview: CaseImagePreviewState; editor: ViewerEditor; scenePicking?: ViewerScenePicking; interactionContext?: object; distanceOverlay?: DistanceOverlayData; angleOverlay?: AngleOverlayData; circleOverlay?: CircleOverlayData; landmarksOverlay?: LandmarksOverlayData; tploOverlay?: TploOverlayData; onMeasurementGeometryReady?: (geometry: DistanceMeasurementGeometry | null) => void; simulation?: ViewerTploSimulation | null; display?: ImageDisplaySettings; interactionNotice?: ReactNode; editorControls?: ReactNode; contextControls?: ViewerContextControls }) {
   const t = useTranslations("cases.workspace.preview")
   const { eligible, query, displayFailed, refresh } = preview
 
-  if (!eligible) return <PreviewMessage viewerState={viewerState} title={t("unavailable")} description={t("unavailableDescription")} editorControls={editorControls} contextControls={contextControls} />
+  if (!eligible) return <PreviewMessage title={t("unavailable")} description={t("unavailableDescription")} editorControls={editorControls} contextControls={contextControls} />
   if (query.isPending) {
-    return <PreviewMessage viewerState={viewerState} title={t("loading")} description={t("loadingDescription")} editorControls={editorControls} contextControls={contextControls} />
+    return <PreviewMessage title={t("loading")} description={t("loadingDescription")} editorControls={editorControls} contextControls={contextControls} />
   }
   if (query.isError && !preview.textureFallback || displayFailed) {
     const unavailable = query.error instanceof ImagePreviewError && query.error.code === "PREVIEW_UNAVAILABLE"
-    return <PreviewMessage viewerState={viewerState}
+    return <PreviewMessage
       title={t(unavailable ? "unavailable" : "error")}
       description={t(unavailable ? "unavailableDescription" : "errorDescription")}
       onRetry={refresh}
@@ -48,9 +57,12 @@ function CasePreviewPanel({ calibrationFitRequest, viewerState, planReset, histo
   if (!query.data) return null
   return (
     <CaseImageViewer
+      panelMenu={panelMenu}
       calibrationFitRequest={calibrationFitRequest}
+      onDistancePlacementReady={onDistancePlacementReady}
       viewerState={viewerState}
-      planReset={planReset}
+      planSaving={planSaving}
+      onReload={onReload}
       history={history}
       cameraStore={cameraStore}
       brightness={display.brightness}
@@ -62,6 +74,7 @@ function CasePreviewPanel({ calibrationFitRequest, viewerState, planReset, histo
       contextControls={contextControls}
       coordinateSpace="image-edges"
       editor={editor}
+      scenePicking={scenePicking}
       interactionContext={interactionContext}
       interactionKey={JSON.stringify([image.caseId, image.id])}
       distanceOverlay={distanceOverlay}
@@ -86,12 +99,11 @@ function CasePreviewPanel({ calibrationFitRequest, viewerState, planReset, histo
   )
 }
 
-function PreviewMessage({ title, description, onRetry, retryLabel, editorControls, contextControls, viewerState }: {
-  title: string; description: string; onRetry?: () => void; retryLabel?: string; editorControls?: ReactNode; contextControls?: ViewerContextControls; viewerState?: WorkspaceViewerState
+function PreviewMessage({ title, description, onRetry, retryLabel, editorControls, contextControls }: {
+  title: string; description: string; onRetry?: () => void; retryLabel?: string; editorControls?: ReactNode; contextControls?: ViewerContextControls
 }) {
   return (
     <section data-image-viewer className={`relative order-2 flex min-h-[28rem] items-center justify-center overflow-hidden rounded-[var(--radius-token-md)] border border-border bg-[var(--case-viewer-shell)] px-6 text-center text-white lg:col-start-2 lg:row-start-1 lg:min-h-0 lg:order-none ${editorControls ? "pl-16" : ""}`}>
-      {viewerState ? <ViewerVisualStateControls controller={viewerState} className="absolute inset-x-0 top-3" /> : null}
       <div className="max-w-sm" role="status">
         <FileWarning aria-hidden="true" className="mx-auto size-9 text-white/45" />
         <h2 className="mt-4 text-base font-semibold">{title}</h2>

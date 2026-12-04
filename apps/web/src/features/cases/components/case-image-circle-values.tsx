@@ -25,7 +25,7 @@ function CaseImageCircleValues({ circles, selectedId, selectionDisabled, onSelec
       const name = circle.label?.trim() || t("defaultName", { index: index + 1 })
       const value = draft ? isCircleValues(draft.values) ? t("previewLength", { value: formatCircleLength(draft.values[itemMeasure], format.number) }) : t("previewPending")
         : result.status === "available" ? formatCircleLength(result.values[itemMeasure], format.number) : "—"
-      const description = draft ? t("previewValue") : result.status === "available" ? t("officialValue") : t(`unavailableReasons.${result.reason}`)
+      const description = draft || result.status === "available" && result.preview ? t("previewValue") : result.status === "available" ? t("officialValue") : t(`unavailableReasons.${result.reason}`)
       return <li key={`${circle.id}:${index}`}>
         <button aria-pressed={selected} aria-labelledby={`${id}-${index}-name ${id}-${index}-measure ${id}-${index}-value`}
           aria-describedby={`${id}-${index}-status`}

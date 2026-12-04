@@ -97,24 +97,6 @@ test("saved correction remains a separate official read with backend states and 
   assert.equal(readTploCorrection(before, 0).reason, "invalid")
 })
 
-test("parameter writer performs one restricted PATCH, clears only its matching draft and preserves geometry without calibration", async () => {
-  const client = new QueryClient(), before = plan(), identity = { caseId, imageId }
-  const command = { kind: "tplo-parameters-set", baseRevision: 4, parameters: { blade_diameter_mm: 30 } }
-  client.setQueryData(keys.imagePlan(caseId, imageId), before)
-  client.setQueryData(keys.imageTploDraft(caseId, imageId), { ...command, parameterFields: tploParameterFields(metadata, command.parameters) })
-  const calls = []
-  try {
-    const result = await requestPlanEditSave(client, identity, command, { fetchImpl: async (url, init) => {
-      calls.push(init.method); assert.equal(init.method, "PATCH"); assert.ok(url.endsWith("/plan/edits")); assert.deepEqual(JSON.parse(init.body), command)
-      return Response.json({ ...before, revision: 5, document: applyPlanCommand(before.document, command) })
-    } })
-    assert.equal(result.phase, "saved")
-    assert.deepEqual(calls, ["PATCH"])
-    assert.equal(client.getQueryData(keys.imageTploDraft(caseId, imageId)), null)
-    assert.deepEqual(client.getQueryData(keys.imagePlan(caseId, imageId)).document.objects, before.document.objects)
-  } finally { client.clear() }
-})
-
 test("a lost parameter response is recovered by GET without repeating PATCH and a conflict keeps the intended patch", async () => {
   for (const conflict of [false, true]) {
     const client = new QueryClient(), before = plan(), identity = { caseId, imageId }

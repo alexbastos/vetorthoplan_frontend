@@ -65,7 +65,7 @@ function CaseImageTploSaved({ objects, selectedId, dirtyId, selectionDisabled, o
               {object.locked ? <LockKeyhole aria-hidden="true" className="size-3 shrink-0" /> : null}</span>
             <span className="block w-full space-y-1 font-data text-xs font-medium tabular-nums text-white">
               <span className="flex min-h-8 items-center justify-between gap-2 rounded-[var(--radius-token-sm)] bg-white/10 px-2 py-1.5">
-                <span>{t("geometry.diameter")}</span><span className="shrink-0">{value ? formatDistanceLength(value.radiusMm * 2, format.number) : "—"}</span>
+                <span>{t("geometry.radius")}</span><span className="shrink-0">{value ? formatDistanceLength(value.radiusMm, format.number) : "—"}</span>
               </span>
               <span className="flex min-h-8 items-center justify-between gap-2 px-2 py-1.5">
                 <span>{t("simulation.rotation")}</span><span className="shrink-0">{value ? formatAngleDegrees(value.rotationDegrees, format.number) : "—"}</span>

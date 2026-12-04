@@ -40,7 +40,7 @@ function imagePlanSaveOwner(receipt?: ImagePlanSaveState) {
 
 function imagePlanSaveSection(receipt?: ImagePlanSaveState): "tools" | "calibration" {
   const owner = imagePlanSaveOwner(receipt)
-  return owner === "distance" || owner === "angle" || owner === "circle" || owner === "landmarks" || owner === "tplo" || owner === "history" ? "tools" : "calibration"
+  return owner === "distance" || owner === "angle" || owner === "circle" || owner === "landmarks" || owner === "tplo" || owner === "history" || owner === "workspace" ? "tools" : "calibration"
 }
 
 export { IDLE_CALIBRATION_SAVE, isCalibrationSaveLocked, isPlanImageDeleted, imagePlanSaveCommand, imagePlanSaveOwner, imagePlanSaveSection }

@@ -137,7 +137,7 @@ test("Paper text cancels view rotation/reflection without cumulative drift", () 
 test("TPLO rotation text keeps its baseline anchor under camera rotation and reflection", () => {
   const frames = scheduler(), channel = new ViewerCameraPresentation(frames.request, frames.cancel)
   const scene = new PaperMarkerScene(viewport)
-  scene.update({ ...state(), tplo: { style: { cut: "#ff9500", origin: "#d6c66b", result: "#f59e0b", fontFamily: "sans-serif" },
+  scene.update({ ...state(), tplo: { style: { blade: "#ff1414", control: "#00dbfe", cut: "#ff9500", origin: "#d6c66b", result: "#f59e0b", fontFamily: "sans-serif" },
     editor: { geometry: { center: { x: 500, y: 250 }, edge: { x: 750, y: 250 }, fragment: null }, editable: true,
       placement: null, cursor: null, fragmentDrawing: false, hoveredPart: null, rotation: { degrees: 90, preview: true, label: "≈ 90°" } } } })
   scene.bindCamera(channel)

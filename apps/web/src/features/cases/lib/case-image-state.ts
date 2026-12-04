@@ -1,5 +1,10 @@
 import type { CaseImage } from "../types/case-image"
 
+function isListedCaseImage(image: Pick<CaseImage, "status" | "completedAt">): boolean {
+  // Creating an upload session does not mean a radiograph was received.
+  return image.status !== "PENDING_UPLOAD" && (image.status !== "CANCELLED" || image.completedAt !== null)
+}
+
 function canPreviewCaseImage(image: Pick<CaseImage, "status" | "previewAvailable"> | undefined): boolean {
   return image?.status === "READY" && image.previewAvailable
 }
@@ -19,4 +24,4 @@ function caseImageViewerMessage(image: Pick<CaseImage, "status"> | undefined, jo
   return "ingestionPending"
 }
 
-export { canPreviewCaseImage, caseImageViewerMessage, isTerminalCaseImageStatus }
+export { isListedCaseImage, canPreviewCaseImage, caseImageViewerMessage, isTerminalCaseImageStatus }

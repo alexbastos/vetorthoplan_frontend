@@ -50,7 +50,11 @@ test("keyboard respects mirroring, contains the whole segment and refuses coinci
   const moved = distanceMarkerFromKeyboard(marker, "body", key("ArrowRight", true), dimensions, true)
   assert.deepEqual(moved, { kind: "line", start: { x: 0, y: 2 }, end: { x: 100, y: 102 } })
   assert.equal(distanceMarkerFromKeyboard({ kind: "line", start: { x: 0, y: 0 }, end: { x: 1, y: 0 } }, "start", key("ArrowRight"), dimensions, false), null)
-  assert.equal(distanceMarkerFromKeyboard({ kind: "line", start: { x: 0, y: 0 }, end: { x: 2, y: 0 } }, "start", key("ArrowRight"), dimensions, false), null)
+  assert.deepEqual(distanceMarkerFromKeyboard({ kind: "line", start: { x: 0, y: 0 }, end: { x: 2, y: 0 } }, "start", key("ArrowRight"), dimensions, false),
+    { kind: "line", start: { x: 1, y: 0 }, end: { x: 2, y: 0 } })
+  assert.deepEqual(distanceMarkerFromKeyboard({ kind: "line", start: { x: 0, y: 0 }, end: { x: 0.2, y: 0 } }, "start",
+    { ...key("ArrowRight"), delta: { x: 0.1, y: 0 } }, dimensions, false),
+    { kind: "line", start: { x: 0.1, y: 0 }, end: { x: 0.2, y: 0 } })
   assert.equal(distanceMarkerFromKeyboard({ kind: "line", start: { x: 0, y: 0 }, end: { x: 1, y: 0 } }, "body", key("ArrowRight"), dimensions, false).end.x, 2)
   assert.equal(distanceMarkerFromKeyboard(marker, "start", key("Tab"), dimensions, false), null)
   assert.equal(distanceMarkerFromKeyboard(marker, "start", key("ArrowUp", true), dimensions, false).start.y, 0)

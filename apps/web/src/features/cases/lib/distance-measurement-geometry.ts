@@ -41,6 +41,8 @@ function quadrantAtPoint(intersection: DistanceIntersection, point: ImagePoint):
 
 /** Display geometry only. Official measurements and calibration belong to the API. */
 interface DistanceMeasurementGeometry {
+  /** Source pixels throughout, independent of camera zoom, rotation and reflection. */
+  projectLineEndpoint?(geometry: DistanceGeometry, endpoint: "start" | "end", point: ImagePoint, dimensions: ImageDimensions): ImagePoint | null
   lengthPx(geometry: DistanceGeometry, dimensions: ImageDimensions): number
   intersections(lines: readonly DistanceSegment[], dimensions: ImageDimensions,
     quadrants?: DistanceQuadrants, draft?: DistanceSegment): DistanceIntersection[]

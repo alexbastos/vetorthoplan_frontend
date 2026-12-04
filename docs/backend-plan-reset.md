@@ -1,5 +1,8 @@
 # Reset completo do planejamento da imagem — contrato a validar no backend
 
+> **Substituído em 04/12/2026.** O Reload passou a seguir o código da referência e não apaga
+> o planejamento. O frontend não envia mais este reset; o texto abaixo fica como histórico.
+
 ## Objetivo e ação esperada da equipe
 
 O usuário confirmou que a ação Reload deve reiniciar todo o processo: remover a

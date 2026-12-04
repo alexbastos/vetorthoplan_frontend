@@ -1,0 +1,54 @@
+{
+  "verifiedAtUtc": "2026-12-01T15:55:31.445809+00:00",
+  "swaggerUrl": "https://bwtp7pm5pc.execute-api.us-east-1.amazonaws.com/docs",
+  "openApiUrl": "https://bwtp7pm5pc.execute-api.us-east-1.amazonaws.com/openapi.json",
+  "swaggerHttpStatus": 200,
+  "openApiHttpStatus": 200,
+  "openApiSha256": "b5a412e364fedcee272b078c18f83030dae04666576c317ced62741be10214c5",
+  "openApiByteLength": 83711,
+  "canonicalSnapshot": "docs/openapi/clinical-api.openapi.json",
+  "byteIdenticalToCanonical": true,
+  "openApiVersion": "3.1.0",
+  "apiVersion": "0.9.0",
+  "advertisedBackendBranch": "master",
+  "advertisedBackendRevision": "407339c1de073f4ea3cef2e68bcfd7ba0facc291",
+  "verificationScope": "Public schema GET only; no authenticated clinical read or write, and no remote geometry calculation.",
+  "affectedObject": "LINE",
+  "affectedFields": [
+    "start.x",
+    "start.y",
+    "end.x",
+    "end.y"
+  ],
+  "pointSchema": {
+    "properties": {
+      "x": {
+        "type": "number",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "X"
+      },
+      "y": {
+        "type": "number",
+        "maximum": 1.0,
+        "minimum": 0.0,
+        "title": "Y"
+      }
+    },
+    "type": "object",
+    "required": [
+      "x",
+      "y"
+    ],
+    "title": "PlanPoint"
+  },
+  "linePointReferences": {
+    "start": {
+      "$ref": "#/components/schemas/PlanPoint"
+    },
+    "end": {
+      "$ref": "#/components/schemas/PlanPoint"
+    }
+  },
+  "localBoundaryDecision": "Preserve the exact candidate; admit only contract-valid geometry to the persisted distance editor. An external candidate requires an explicit integration-required outcome in subsequent implementation, with no clamp, alternate placement or write."
+}

@@ -34,6 +34,11 @@ class PaperAngleLayer {
 
   setPrecision(point: typeof pointNames[number] | null) { this.expanded = point }
 
+  selectionItems(id: string): paper.Item[] {
+    const saved = [...this.saved].find(([key]) => key.toLowerCase() === id.toLowerCase())?.[1]
+    return [...(saved ? [saved.group] : []), ...(this.editor ? [this.active.group, this.placement, ...this.placementHandles] : [])]
+  }
+
   update(layout: AngleOverlayLayout | undefined, editor: AngleEditorDrawing | undefined,
     scale: number, mirrored: boolean, style: AnglePaperStyle) {
     this.editor = editor

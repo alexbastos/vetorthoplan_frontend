@@ -215,26 +215,36 @@ test("the actual distance PATCH route enforces origin, authentication, JSON, raw
     method: "PATCH", body, headers: { origin: app, "content-type": "application/json", ...headers },
   }), context)
   const raw = JSON.stringify(inputs[0])
+  const distanceBudget = 64 * 1024, streamBudget = 2 * 1024 * 1024
   try {
     for (const [body, headers, status] of [[raw, { origin: "https://untrusted.example" }, 403],
       [raw, { "content-type": "text/plain" }, 415], ["{", {}, 400],
       [JSON.stringify({ ...inputs[0], measurement: {} }), {}, 400],
-      [raw.padEnd(4097), {}, 413], [raw, { "content-length": String(12 * 1024 + 1) }, 413],
-      [raw.padEnd(12 * 1024 + 1), {}, 413]]) {
+      [raw.padEnd(distanceBudget + 1), {}, 413], [JSON.stringify(inputs[1]).padEnd(distanceBudget + 1), {}, 413],
+      [JSON.stringify(inputs[2]).padEnd(4097), {}, 413],
+      [JSON.stringify({ ...inputs[0], kind: "unknown" }).padEnd(4097), {}, 413],
+      [raw, { "content-length": String(streamBudget + 1) }, 413], [raw.padEnd(streamBudget + 1), {}, 413]]) {
       const response = await patch(body, headers)
       assert.equal(response.status, status); assert.equal(calls.length, 0)
       assert.equal(response.headers.get("cache-control"), "no-store")
     }
     const unicode = JSON.stringify({ ...inputs[0], label: "漢".repeat(120) })
-    const oversizedUtf8 = unicode + " ".repeat(4097 - Buffer.byteLength(unicode))
-    assert.ok(oversizedUtf8.length < 4096)
+    const oversizedUtf8 = unicode + " ".repeat(distanceBudget + 1 - Buffer.byteLength(unicode))
+    assert.ok(oversizedUtf8.length < distanceBudget)
     assert.equal((await patch(oversizedUtf8)).status, 413); assert.equal(calls.length, 0)
-    const response = await patch(raw.padEnd(4096))
+    const response = await patch(raw.padEnd(distanceBudget))
     assert.equal(response.status, 200); assert.equal(response.headers.get("cache-control"), "no-store")
     assert.equal((await response.json()).document.objects.at(-1).id, newId)
     assert.deepEqual(calls.map(call => call.method), ["GET", "GET", "PUT"])
+    const update = JSON.stringify({ ...inputs[1], baseRevision: stored.revision })
+    assert.equal((await patch(update.padEnd(distanceBudget))).status, 200)
+    assert.equal(stored.document.objects[0].id, originalId)
+    assert.deepEqual(stored.document.objects[0].start, inputs[1].start)
+    const beforeQuality = calls.length
     const quality = { kind: "radiographic-quality", baseRevision: stored.revision, quality: { notes: "漢".repeat(2000) } }
     assert.ok(Buffer.byteLength(JSON.stringify(quality)) > 4096)
+    assert.equal((await patch(JSON.stringify(quality).padEnd(12 * 1024 + 1))).status, 413)
+    assert.equal(calls.length, beforeQuality)
     assert.equal((await patch(JSON.stringify(quality))).status, 200)
     const count = calls.length
     globalThis.distanceTestSession = async () => ({ state: "anonymous", reason: "missing" })

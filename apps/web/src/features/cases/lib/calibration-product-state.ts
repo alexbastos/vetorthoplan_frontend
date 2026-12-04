@@ -4,7 +4,7 @@ import type { ImagePlan } from "../schemas/image-plan.schema"
 type CalibrationProductState = "loading" | "unavailable" | "uncalibrated" | "editing" | "saving" | "checking" | "saved" | "conflict" | "uncertain" | "error"
 
 function hasConfirmedImageScale(plan: ImagePlan | undefined, imageId: string): boolean {
-  return Boolean(plan && plan.imageId === imageId && plan.revision > 0 && plan.document.calibration?.result)
+  return Boolean(plan && plan.imageId === imageId && plan.document.calibration?.result)
 }
 
 function calibrationProductState({ plan, imageId, receipt, dirty, needsRebase, pending, readError, available }: {

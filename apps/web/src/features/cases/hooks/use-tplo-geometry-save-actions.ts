@@ -5,10 +5,9 @@ import { useTranslations } from "next-intl"
 import { useEffect, useRef } from "react"
 
 import { toast } from "@/lib/notifications"
-import type { ImagePlanSaveState } from "../lib/calibration-save-state"
 import type { TploEditor } from "../lib/tplo-editor"
-import { SaveTploSchema, planCommandMatches, type SaveTploInput } from "../schemas/image-plan-command.schema"
-import type { ImagePlan } from "../schemas/image-plan.schema"
+import { SaveTploSchema, tploCommandMatchesDocument, type SaveTploInput } from "../schemas/image-plan-command.schema"
+import { workspacePlan } from "../lib/workspace-plan-draft"
 import { casesQueryKeys as keys } from "./cases-query-keys"
 import type { ImageTploState, TploDeleteCommand } from "./use-image-tplo"
 
@@ -32,31 +31,24 @@ function useTploGeometrySaveActions(tplo: ImageTploState, identity: { caseId: st
   const mounted = useRef(false), pending = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
-  async function submit(checkOnly: boolean, expectedDeletion?: TploDeleteCommand) {
+  async function submit(expectedDeletion?: TploDeleteCommand) {
     if (!mounted.current || scope.current !== owner || owner.generation !== generation || pending.current) return
-    const parsed = SaveTploSchema.safeParse(checkOnly ? tplo.recovery.command : expectedDeletion ?? tplo.command())
+    const parsed = SaveTploSchema.safeParse(expectedDeletion ?? tplo.command())
     const command = parsed.success ? parsed.data : null
-    if (!geometryCommand(command) || (checkOnly ? !tplo.recovery.canCheck : !expectedDeletion && !tplo.canSave)) return
+    if (!geometryCommand(command) || !expectedDeletion && !tplo.canSave) return
     const draft = client.getQueryData<TploEditor | null>(draftKey)
     const current = () => mounted.current && scope.current === owner
       && client.getQueryCache().find({ queryKey: receiptKey, exact: true }) === receiptQuery
       && (client.getQueryData<TploEditor | null>(draftKey) == null || client.getQueryData(draftKey) === draft)
-      && same(client.getQueryData<ImagePlanSaveState>(receiptKey)?.edit, command)
     pending.current = true
     try {
-      const result = await (checkOnly ? tplo.recovery.check() : tplo.submit(expectedDeletion))
+      const result = await tplo.submit(expectedDeletion)
       if (!result || !current() || result.code === "CLINICAL_CONTEXT_CHANGED" || !same(result.edit, command)) return
       if (result.phase === "saved") {
-        const plan = client.getQueryData<ImagePlan>(keys.imagePlan(identity.caseId, identity.imageId))
-        const receipt = client.getQueryData<ImagePlanSaveState>(receiptKey)
-        if (receipt?.phase !== "saved" || !plan || plan.revision !== result.currentRevision || !planCommandMatches(plan, command)) return
+        const plan = workspacePlan(client, identity.caseId, identity.imageId)
+        if (!plan || !tploCommandMatchesDocument(plan.document, command)) return
         onSaved({ command, revision: plan.revision })
-        // GET recovery already emits its own notification.
-        if (!checkOnly) {
-          const key = result.code === "TPLO_ALREADY_REMOVED" ? "alreadyRemoved" : command.kind === "tplo-delete" ? "deleted" : "saved"
-          toast[key === "alreadyRemoved" ? "info" : "success"](t(`recovery.${key}`), { description: t(`recovery.${key}Description`) })
-        }
-      } else if (!checkOnly && result.code !== "OPERATION_BLOCKED") {
+      } else if (result.code !== "OPERATION_BLOCKED") {
         toast.error(t("geometry.saveError"), { description: t(result.phase === "conflict" ? "recovery.conflict" : result.phase === "uncertain" ? "recovery.uncertain"
           : result.code === "CLINICAL_VALIDATION_INVALID" || result.code === "PLAN_SAVE_NOT_ALLOWED" ? "parameters.reviewBlocked" : "geometry.saveErrorDescription") })
       }
@@ -65,7 +57,7 @@ function useTploGeometrySaveActions(tplo: ImageTploState, identity: { caseId: st
       if (current()) toast.error(t("geometry.saveError"), { description: t("geometry.saveErrorDescription") })
     } finally { pending.current = false }
   }
-  return { save: (expectedDeletion?: TploDeleteCommand) => submit(false, expectedDeletion), check: () => submit(true) }
+  return { save: (expectedDeletion?: TploDeleteCommand) => submit(expectedDeletion) }
 }
 
 export { useTploGeometrySaveActions }

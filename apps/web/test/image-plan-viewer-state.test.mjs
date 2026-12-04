@@ -153,6 +153,30 @@ test("pure visual BFF save needs no calibration and preserves the full clinical 
   }
 })
 
+test("reported 132-degree rotation payload is valid and preserves the document while upstream owns a 422 refusal", async () => {
+  const reported = { kind: "viewer-state-set", baseRevision: 206, viewerState: {
+    version: 1, camera: { coordinate_space: "ORIGINAL_IMAGE_PIXELS", width_px: 2368, height_px: 1013,
+      center: { x: 985.7778157076291, y: 704.5791607990889 }, scale: 0.3234797297297297,
+      reference_scale: 0.34375, rotation_degrees: 132.436229788535, mirrored: false },
+    display: { brightness: 100, contrast: 100, inverted: false },
+  } }
+  assert.deepEqual(SaveViewerStateSchema.parse(reported), reported)
+  const document = publishedPopulatedDocument(f), before = structuredClone(document)
+  const image = { ...f.readyImage, width_px: 2368, height_px: 1013 }
+  for (const status of [200, 422]) {
+    let sent
+    const result = await saveImagePlanEditForBff(caseId, imageId, reported, read(image), read(currentPlan(document, 206)), async (_path, payload) => {
+      sent = structuredClone(payload)
+      // A synthetic refusal isolates response mapping; it does not reproduce the deployed backend's validator.
+      return status === 200 ? response(payload) : { status: 422, data: { code: "VALIDATION_ERROR" } }
+    })
+    assert.deepEqual(sent, { base_revision: 206, document: { ...before, viewer_state: reported.viewerState } })
+    assert.deepEqual(document, before)
+    assert.equal(result.status, status)
+    if (status === 422) assert.deepEqual(result.body.error, { code: "VALIDATION_ERROR", retryable: false, uncertain: false })
+  }
+})
+
 test("visual BFF acknowledgement refuses clinical result or review mutations", async () => {
   const document = publishedPopulatedDocument(f)
   const current = currentPlan(document)

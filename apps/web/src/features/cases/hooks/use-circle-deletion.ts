@@ -6,13 +6,13 @@ import { useEffect, useRef, useState } from "react"
 
 import { toast } from "@/lib/notifications"
 import { circleObject, type CircleEditor } from "../lib/circle-editor"
-import { isImageDeletionLocked } from "../lib/image-deletion"
-import type { ImagePlan } from "../schemas/image-plan.schema"
+import { isImageDeletionBlocking } from "../lib/image-deletion"
 import { hasUniquePlanObjectIds } from "../schemas/image-plan-command.schema"
 import type { CaseImage } from "../types/case-image"
 import { casesQueryKeys as keys } from "./cases-query-keys"
 import type { CircleDeleteCommand, ImageCircleState } from "./use-image-circle"
 import type { useCircleSaveActions } from "./use-circle-save-actions"
+import { workspacePlan } from "../lib/workspace-plan-draft"
 
 type CircleDeletionRequest = {
   id: string; baseRevision: number; name: string; editor: CircleEditor | null
@@ -40,18 +40,12 @@ function useCircleDeletion(image: CaseImage, circle: ImageCircleState, actions: 
       || (scoped?.id.toLowerCase() === draft.id.toLowerCase() ? scoped.name : null) || t("title"),
     editor: null, client, caseId: image.caseId, imageId: image.id, query, generation,
   } : scoped
-  const saved = circle.receipt.phase === "saved" && circle.receipt.edit?.kind === "circle-delete"
-    && candidate?.id.toLowerCase() === circle.receipt.edit.id.toLowerCase() && candidate.baseRevision === circle.receipt.edit.baseRevision
-  const request = saved ? null : candidate
-  const phase = draft ? circle.receipt.phase : "idle"
-  const pending = circle.save.isPending || circle.recovery.pending
-  const checkOnly = Boolean(draft && ["uncertain", "saving", "checking"].includes(phase))
+  const request = candidate
   const target = request && circle.plan ? circleObject(circle.plan, request.id) : null
   const staleEditor = Boolean(request && !draft && JSON.stringify(request.editor) !== JSON.stringify(circle.editor))
-  const conflict = Boolean(request && (phase === "conflict" || circle.plan && circle.plan.revision !== request.baseRevision || !target || target.locked))
-  const canCancel = Boolean(request && !pending && !circle.locked && !circle.deleting)
-  const canConfirm = Boolean(request && !pending && !circle.deleting && !staleEditor && (checkOnly ? circle.recovery.canCheck
-    : circle.planQuery.isError ? circle.canRetryRead : !circle.planQuery.isFetching && circle.plan && hasUniquePlanObjectIds(circle.plan.document) && (conflict || circle.canEdit)))
+  const conflict = Boolean(request && (circle.plan && circle.plan.revision !== request.baseRevision || !target || target.locked))
+  const canCancel = Boolean(request && !circle.locked && !circle.deleting)
+  const canConfirm = Boolean(request && !circle.deleting && !staleEditor && (circle.planQuery.isError ? circle.canRetryRead : !circle.planQuery.isFetching && circle.plan && hasUniquePlanObjectIds(circle.plan.document) && (conflict || circle.canEdit)))
 
   function canRequest(id: string) {
     const target = circle.plan && circleObject(circle.plan, id)
@@ -59,8 +53,8 @@ function useCircleDeletion(image: CaseImage, circle: ImageCircleState, actions: 
       && (!circle.editor || circle.editor.kind === "circle-update" && circle.editor.id.toLowerCase() === id.toLowerCase()))
   }
   function open(id: string) {
-    if (!current() || busy.current || !canRequest(id) || !query || !circle.plan || isImageDeletionLocked(client, image.caseId, image.id)) return
-    const latest = client.getQueryData<ImagePlan>(planKey), target = latest && circleObject(latest, id)
+    if (!current() || busy.current || !canRequest(id) || !query || !circle.plan || isImageDeletionBlocking(client, image.caseId, image.id)) return
+    const latest = workspacePlan(client, image.caseId, image.id), target = latest && circleObject(latest, id)
     if (!latest || latest.revision !== circle.plan.revision || !hasUniquePlanObjectIds(latest.document) || !target || target.locked
       || client.getQueryState(planKey)?.status !== "success" || client.getQueryState(planKey)?.fetchStatus === "fetching") return
     setRequested({ id: target.id, baseRevision: latest.revision, name: target.label?.trim() || t("title"),
@@ -84,13 +78,8 @@ function useCircleDeletion(image: CaseImage, circle: ImageCircleState, actions: 
     if (!current() || busy.current || !request || !canConfirm) return
     busy.current = true
     try {
-      if (checkOnly) {
-        const result = await actions.check()
-        if (current() && result?.phase === "saved") setRequested(null)
-        return
-      }
       if (circle.planQuery.isError) { await circle.refreshRead(); return }
-      const latest = client.getQueryData<ImagePlan>(planKey)
+      const latest = workspacePlan(client, image.caseId, image.id)
       if (!latest || client.getQueryState(planKey)?.status !== "success" || client.getQueryState(planKey)?.fetchStatus === "fetching"
         || !hasUniquePlanObjectIds(latest.document)) return
       if (!draft && JSON.stringify(client.getQueryData<CircleEditor | null>(draftKey) ?? null) !== JSON.stringify(request.editor)) return
@@ -117,7 +106,7 @@ function useCircleDeletion(image: CaseImage, circle: ImageCircleState, actions: 
     } finally { busy.current = false }
   }
 
-  return { request, committed: Boolean(draft), phase, pending, checkOnly, conflict, staleEditor,
+  return { request, committed: Boolean(draft), conflict, staleEditor,
     dirty: Boolean(request && !draft && circle.hasChanges), readError: circle.planQuery.isError,
     canConfirm, canCancel, canRequest, open, cancel, confirm }
 }

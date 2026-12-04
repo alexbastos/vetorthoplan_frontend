@@ -48,6 +48,14 @@ const validImage = (image: CameraImage) => positive(image.widthPx) && positive(i
 const round2 = (value: number) => Math.round(value * 100) / 100
 const normalizeRotation = (value: number) => ((value % 360 + 540) % 360) - 180
 
+/** Dial direction, clockwise from the top, using the reference's four quadrants.
+ * The camera reducer normalizes this direction to the API's [-180, 180) range. */
+function rotationFromDialOffset(x: number, y: number): number | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x === 0 && y === 0) return null
+  const acute = Math.atan(Math.abs(x) / Math.abs(y)) * 180 / Math.PI
+  return x > 0 ? y < 0 ? acute : 180 - acute : y > 0 ? 180 + acute : 360 - acute
+}
+
 function fitScales(image: CameraImage, viewport: CameraViewport) {
   if (!validImage(image) || !positive(viewport.width) || !positive(viewport.height)) return null
   const reference = Math.min(viewport.width / image.widthPx, viewport.height / image.heightPx)
@@ -193,5 +201,5 @@ function reduceViewerCamera(camera: ViewerCamera, command: ViewerCameraCommand):
   return getViewerCameraProjection(next) ? freezeCamera(next) : camera
 }
 
-export { createViewerCamera, getViewerCameraProjection, reduceViewerCamera, transformViewerPoint, clientPointToImage }
+export { createViewerCamera, getViewerCameraProjection, reduceViewerCamera, transformViewerPoint, clientPointToImage, rotationFromDialOffset }
 export type { CameraPoint, CameraImage, CameraViewport, CameraMatrix, ViewerCamera, ViewerCameraInitialView, ViewerCameraCommand, ViewerCameraProjection }

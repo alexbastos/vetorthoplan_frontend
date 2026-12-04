@@ -13,7 +13,7 @@ import type { ImageTploState } from "./use-image-tplo"
 
 function useTploTableConsultation(image: CaseImage, tplo: ImageTploState, options: { active: boolean; fetchImpl?: typeof fetch }) {
   const client = useQueryClient(), plan = tplo.plan
-  const unverified = tplo.planQuery.isError || ["saving", "checking", "uncertain", "conflict"].includes(tplo.receipt.phase)
+  const unverified = tplo.planQuery.isError
   const tpa = tploOfficialTpa(plan, { readError: unverified, expectedImageId: image.id,
     dimensionsAvailable: tplo.issue !== "dimensions", anisotropic: tplo.issue === "anisotropy" })
   const editor = tplo.editor?.kind === "tplo-parameters-set" ? tplo.editor : null

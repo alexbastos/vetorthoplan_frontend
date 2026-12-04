@@ -14,7 +14,7 @@ type CircleEditor = (
   | { kind: "circle-create"; baseRevision: number; id: string; label: string | null; placement: CirclePlacement }
   | { kind: "circle-update"; baseRevision: number; id: string; geometry: CircleGeometry }
   | { kind: "circle-delete"; baseRevision: number; id: string }
-) & { autosave?: { sequence: number; dueAt: number; paused?: boolean }; sessionId?: string; localSequence?: number }
+) & { sessionId?: string; localSequence?: number }
 
 function circleObject(plan: ImagePlan, id: string) {
   const matches = plan.document.objects.filter(object => object.id.toLowerCase() === id.toLowerCase())
@@ -70,8 +70,7 @@ function changeCircleGeometry(editor: CircleEditor, geometry: CircleGeometry): C
     ? { ...editor, placement: { step: "complete", geometry } } : { ...editor, geometry }
   // Validate and copy both points before caching a complete geometry.
   const command = circleCommandFromEditor(candidate)
-  return command ? { ...circleEditorFromCommand(command), autosave: editor.autosave,
-    sessionId: editor.sessionId, localSequence: editor.localSequence } : null
+  return command ? { ...circleEditorFromCommand(command), sessionId: editor.sessionId, localSequence: editor.localSequence } : null
 }
 
 function placeCirclePoint(editor: CircleEditor, value: ImagePoint): CircleEditor | null {

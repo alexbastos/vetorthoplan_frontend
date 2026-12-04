@@ -2,7 +2,7 @@
 
 import { useGSAP } from "@gsap/react"
 import { gsap } from "gsap"
-import { CheckCircle2, CircleAlert, RotateCcw, Trash2, X } from "lucide-react"
+import { CheckCircle2, RotateCcw, Trash2, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
 import { cn } from "@/lib/utils"
@@ -91,7 +91,6 @@ function FileUploadRow({ entry, exiting, disabled, labels, locale, onExit, onRem
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {successful && !completing ? <CheckCircle2 aria-hidden="true" className="size-5 text-[var(--color-file-upload-success)]" /> : null}
-        {failed ? <CircleAlert aria-hidden="true" className="size-5 text-destructive" /> : null}
         {status.canRetry && onRetry ? (
           <button aria-label={retryLabel} className={styles.iconButton} disabled={disabled || exiting}
             onClick={() => onRetry(id)} title={retryLabel} type="button">
@@ -105,7 +104,6 @@ function FileUploadRow({ entry, exiting, disabled, labels, locale, onExit, onRem
           </button>
         </span>
       </div>
-      {status.detail ? <p className="col-span-2 pl-[3.25rem] text-xs leading-4 text-destructive" role="alert">{status.detail}</p> : null}
     </div>
   )
 }

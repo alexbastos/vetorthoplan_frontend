@@ -47,7 +47,7 @@ function CaseImageCircleToolbar({ name, editing, dirty, canAdjust, canPresent, h
         <ViewerMeasurementVisibility boundary={boundary} label={menu("value")} actionLabel={t(valueVisible ? "hideValue" : "showValue")}
           visible={valueVisible} disabled={!canPresent} onToggle={onToggleValue} />
       </ViewerMeasurementSection> : null}
-      {readError ? <div className="px-3 py-2.5"><ViewerMeasurementAction boundary={boundary} disabled={!canRetryRead}
+      {readError ? <div className="p-1"><ViewerMeasurementAction boundary={boundary} disabled={!canRetryRead}
         label={t("readAgain")} description={t("readErrorDescription")} onClick={onRetryRead} icon={<RefreshCw aria-hidden="true" />} /></div> : null}
     </ViewerMeasurementCard>
   </div>

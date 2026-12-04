@@ -8,7 +8,7 @@ type LandmarksPointName = typeof LANDMARK_POINT_NAMES[number]
 type LandmarksPlacement = Pick<TploLandmarksInput, "method"> & Partial<Omit<TploLandmarksInput, "method">>
 type LandmarksEditor =
   | { kind: "landmarks-set"; baseRevision: number; landmarks: LandmarksPlacement; activePoint: LandmarksPointName;
-      sessionId?: string; localSequence?: number; autosave?: { sequence: number; dueAt: number; paused?: boolean } }
+      sessionId?: string; localSequence?: number }
   | { kind: "landmarks-clear"; baseRevision: number }
 
 // Partial placement stays local. Only the complete, strict command can be sent

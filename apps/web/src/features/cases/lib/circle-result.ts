@@ -17,7 +17,7 @@ function circleMeasureFor(id: string, measures?: Readonly<Record<string, CircleM
 }
 
 type CircleResult =
-  | { status: "available"; values: CircleValues }
+  | { status: "available"; values: CircleValues; preview?: true }
   | { status: "unavailable"; reason: "missing" | "calibration" | "dimensions" | "outdated" | "invalid" | "unverified" | "ambiguous" }
 
 type SavedCircle = { circle: CircleObject; result: CircleResult; ambiguous: boolean }

@@ -1,10 +1,12 @@
 import type { ImagePoint } from "../types/case-workspace"
+import type { Saw } from "./crescentic-saw"
 import { imagePointToNormalized, imagePointToPixels, type ImageDimensions } from "./image-point-space"
 import type { ImageRect } from "./line-marker-interaction"
 
 // Only the input contour. Transformed simulation points are a separate read model
 // and must never be clamped, edited, or fed back through this origin channel.
-type TploGeometry = { center: ImagePoint; edge: ImagePoint; fragment: ImagePoint[] | null; fragmentClosed?: boolean }
+// The arc opening is only present while the object is an uncut saw blade on screen. It is not part of the saved plan.
+type TploGeometry = { center: ImagePoint; edge: ImagePoint; fragment: ImagePoint[] | null; fragmentClosed?: boolean; arcDegrees?: number }
 
 function tploPointerInPixels(pointer: ImagePoint, rect: ImageRect, dimensions: ImageDimensions): ImagePoint | null {
   if (![pointer.x, pointer.y, rect.left, rect.top, rect.width, rect.height, dimensions.widthPx, dimensions.heightPx].every(Number.isFinite)
@@ -29,6 +31,10 @@ function tploInNormalized(geometry: TploGeometry, dimensions: ImageDimensions, r
     fragment: geometry.fragment?.map((value, index) => point(value, reference?.fragment?.[index])) ?? null }
 }
 
+function tploSaw({ center, edge, fragment, arcDegrees }: TploGeometry): Saw | null {
+  return fragment === null && arcDegrees !== undefined ? { center, edge, arcDegrees } : null
+}
+
 function tploRadiusPx(geometry: Pick<TploGeometry, "center" | "edge">): number {
   return Math.hypot(geometry.edge.x - geometry.center.x, geometry.edge.y - geometry.center.y)
 }
@@ -49,22 +55,21 @@ function tploGeometryIsValid(geometry: TploGeometry, dimensions: ImageDimensions
     && Number.isFinite(radius) && radius > 0
 }
 
-type TploDiameterResult = { status: "available"; geometry: TploGeometry; diameterMm: number }
+type TploRadiusResult = { status: "available"; geometry: TploGeometry }
   | { status: "invalid" | "out-of-bounds" }
 
-function tploWithDiameter(geometry: TploGeometry, diameterMm: number, mmPerPixel: number, dimensions: ImageDimensions): TploDiameterResult {
-  if (!tploGeometryIsValid(geometry, dimensions) || !Number.isFinite(diameterMm) || diameterMm <= 0
+function tploWithRadius(geometry: TploGeometry, radiusMm: number, mmPerPixel: number, dimensions: ImageDimensions): TploRadiusResult {
+  if (!tploGeometryIsValid(geometry, dimensions) || !Number.isFinite(radiusMm) || radiusMm <= 0
     || !Number.isFinite(mmPerPixel) || mmPerPixel <= 0) return { status: "invalid" }
-  const doubleScale = 2 * mmPerPixel
-  const radius = Number.isFinite(doubleScale) ? diameterMm / doubleScale : diameterMm / 2 / mmPerPixel
+  const radius = radiusMm / mmPerPixel
   const originalRadius = tploRadiusPx(geometry)
   if (!Number.isFinite(radius) || radius <= 0) return { status: "out-of-bounds" }
   const edge = { x: geometry.center.x + (geometry.edge.x - geometry.center.x) / originalRadius * radius,
     y: geometry.center.y + (geometry.edge.y - geometry.center.y) / originalRadius * radius }
   const next = { ...geometry, edge }
   // Reject an impossible direction/size; do not silently shrink the request.
-  return tploGeometryIsValid(next, dimensions) ? { status: "available", geometry: next, diameterMm } : { status: "out-of-bounds" }
+  return tploGeometryIsValid(next, dimensions) ? { status: "available", geometry: next } : { status: "out-of-bounds" }
 }
 
-export { tploPointerInPixels, tploInPixels, tploInNormalized, tploRadiusPx, tploRadiusMm, tploGeometryIsValid, tploWithDiameter }
-export type { TploGeometry, TploDiameterResult }
+export { tploPointerInPixels, tploSaw, tploInPixels, tploInNormalized, tploRadiusPx, tploRadiusMm, tploGeometryIsValid, tploWithRadius }
+export type { TploGeometry, TploRadiusResult }

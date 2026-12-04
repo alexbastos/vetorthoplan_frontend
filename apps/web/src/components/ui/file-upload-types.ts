@@ -10,6 +10,7 @@ type FileUploadStatus = {
   progress?: number
   /** Actual bytes sent, separate from overall progress through upload stages. */
   transferProgress?: number
+  /** Error description announced by the upload form through Sonner, outside the compact row. */
   detail?: string
   canRemove: boolean
   canRetry: boolean

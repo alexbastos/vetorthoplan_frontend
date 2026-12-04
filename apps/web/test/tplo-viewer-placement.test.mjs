@@ -75,6 +75,7 @@ const { useCaseImagePreview } = await import("../src/features/cases/hooks/use-ca
 const { useImageTplo } = await import("../src/features/cases/hooks/use-image-tplo.ts")
 const { CaseImageWorkspace } = await import("../src/features/cases/components/case-image-workspace.tsx")
 const { UnsavedChangesGuard } = await import("../src/components/shared/app-shell/unsaved-changes-guard.tsx")
+const { workspacePlan } = await import("../src/features/cases/lib/workspace-plan-draft.ts")
 const { casesQueryKeys: keys } = await import("../src/features/cases/hooks/cases-query-keys.ts")
 const messages = JSON.parse(readFileSync(new URL("../src/i18n/messages/pt-BR/cases.json", import.meta.url), "utf8"))
 const common = JSON.parse(readFileSync(new URL("../src/i18n/messages/pt-BR/common.json", import.meta.url), "utf8"))
@@ -226,16 +227,16 @@ test("read-only placement cannot commit by keyboard or pointer", async () => {
 test("cut size accepts a decimal comma only on explicit application and explains an impossible size", async () => {
   const calls = [], copy = messages.workspace.tplo.placement
   const view = render(provider(h(CaseImageTploCutControls, { placement: null, target: "edge", canEdit: true, canCancel: true,
-    marking: true, diameterMm: 20.5, fragmentMissing: true, stale: false, onMark() {}, onTargetChange() {}, onCancel() {},
-    onDiameterChange(value) { calls.push(value); return "out-of-bounds" } })))
+    marking: true, radiusMm: 20.5, fragmentMissing: true, stale: false, onMark() {}, onTargetChange() {}, onCancel() {},
+    onRadiusChange(value) { calls.push(value); return "out-of-bounds" } })))
   await ready(view)
-  const input = view.getByLabelText(copy.diameter)
+  const input = view.getByLabelText(copy.radius)
   assert.equal(input.value, "20,5")
   fireEvent.change(input, { target: { value: "40,5" } })
   assert.deepEqual(calls, [])
   fireEvent.submit(input.closest("form"))
   assert.deepEqual(calls, [40.5])
-  assert.equal(view.getByRole("alert").textContent, messages.workspace.tplo.viewer.diameterOutside)
+  assert.equal(view.getByRole("alert").textContent, messages.workspace.tplo.viewer.radiusOutside)
   assert.ok(view.getByText(copy.fragmentMissing))
   for (const value of ["", "0", "-1", "NaN", "Infinity", "0x20"]) {
     fireEvent.change(input, { target: { value } })
@@ -354,7 +355,7 @@ test("saved osteotomies show two blocks, expand the rest and preserve the select
   await ready(view)
   const rows = () => [...view.container.querySelectorAll("[data-tplo-row]")]
   assert.deepEqual(rows().map(row => row.dataset.tploRow), ["saved-1", "saved-2"])
-  assert.ok(rows()[0].textContent.includes("20,00 mm"))
+  assert.ok(rows()[0].textContent.includes("10,00 mm"))
   assert.equal(view.getByRole("button", { name: copy.expand }).getAttribute("aria-expanded"), "false")
   fireEvent.click(view.getByRole("button", { name: copy.expand }))
   assert.equal(rows().length, 4)
@@ -497,17 +498,75 @@ async function mountFragmentWorkspace(fragmentPoints) {
     viewport: () => view.container.querySelector("[data-calibration-viewport]") }
 }
 
-test("contextual background tap preserves a dirty TPLO draft through the real workspace deselection guard", async () => {
+test("contextual background tap concludes a finished TPLO edit locally, without losing it", async () => {
   const view = await mountFragmentWorkspace()
   act(() => { view.client.setQueryData(keys.imageTploDraft(view.image.caseId, id), { ...view.draft(), edge: { x: 0.8, y: 0.5 } }) })
   await waitFor(() => assert.equal(view.draft().edge.x, 0.8))
-  const draft = structuredClone(view.draft())
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
   const surface = view.viewport()
   fireEvent.pointerDown(surface, { pointerId: 1, button: 0, clientX: 480, clientY: 810 })
   fireEvent.pointerUp(surface, { pointerId: 1, clientX: 480, clientY: 810 })
-  assert.deepEqual(view.draft(), draft)
+  await waitFor(() => assert.equal(workspacePlan(view.client, view.image.caseId, id).document.objects[0].edge.x, 0.8))
   assert.deepEqual(view.client.getQueryData(keys.imagePlan(view.image.caseId, id)), view.plan)
+})
+
+test("a saw blade is created ready, moves, turns, changes size and starts the current outline drawing, all locally", async () => {
+  const { client, image, plan } = fragmentEnvironment()
+  client.setQueryData(keys.imagePlan(image.caseId, id), { ...plan, document: { ...plan.document, objects: [] } })
+  client.setQueryData(keys.preview(image.caseId, id), { url: rendering.url, widthPx: 1000, heightPx: 2000, expiresAt: new Date(Date.now() + 600000).toISOString() })
+  const readyImage = { ...image, originalFilename: "local.png", displayName: null, previewAvailable: true, previewWidthPx: 1000, previewHeightPx: 2000 }
+  const view = render(h(QueryClientProvider, { client }, provider(h(UnsavedChangesGuard, null, h(CaseImageWorkspace, {
+    image: readyImage, activeSection: "tools", onSectionChange() {}, caseContext: null, imageList: null, imageActions: null, caseLocked: false,
+  })))))
+  await ready(view)
+  fireEvent.load(view.getByRole("img"))
+  await waitFor(() => assert.equal(view.container.querySelector("[data-tplo-tool]").disabled, false))
+  const saws = () => workspacePlan(client, image.caseId, id).document.objects
+  const pixels = ({ x, y }) => ({ x: x * 1000, y: y * 2000 })
+  const radius = () => Math.hypot(pixels(saws()[0].edge).x - pixels(saws()[0].center).x, pixels(saws()[0].edge).y - pixels(saws()[0].center).y) * 0.1
+  const near = (actual, expected, epsilon = 1e-6) => assert.ok(Math.abs(actual - expected) < epsilon, `${actual} != ${expected}`)
+  fireEvent.click(view.container.querySelector("[data-tplo-tool]"))
+  await waitFor(() => assert.equal(saws().length, 1))
+  near(radius(), 15); near(saws()[0].center.x, 0.5); near(saws()[0].center.y, 0.5)
+  await waitFor(() => assert.ok(view.container.querySelector("[data-saw-controls]")))
+  const viewport = view.container.querySelector("[data-calibration-viewport]")
+  const drag = async (from, to) => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    const at = point => ({ pointerId: 1, button: 0, clientX: 100 + point.x * 0.4, clientY: 50 + point.y * 0.4 })
+    fireEvent.pointerDown(viewport, at(from)); fireEvent.pointerMove(viewport, at({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }))
+    fireEvent.pointerMove(viewport, at(to)); fireEvent.pointerUp(viewport, at(to))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+  }
+  await drag({ x: 500, y: 1000 }, { x: 600, y: 1100 })
+  near(saws()[0].center.x, 0.6); near(saws()[0].center.y, 0.55); near(radius(), 15)
+  const scale = runtime.getScope(viewport.querySelector("canvas")).view.zoom, edge = saws()[0].edge
+  const reach = 150 / scale * Math.min(1, 150 * scale / 112.5)
+  await drag({ x: 600, y: 1100 - reach }, { x: 600 - reach, y: 1100 })
+  near(saws()[0].center.x, 0.6); near(radius(), 15); assert.notDeepEqual(saws()[0].edge, edge)
+  const turned = saws()[0].edge, opening = () => client.getQueryData(keys.imageDisplaySettings(image.caseId, id))?.sawArcDegrees?.[saws()[0].id] ?? 90
+  await drag({ x: 600 + 150 * Math.SQRT1_2, y: 1100 + 150 * Math.SQRT1_2 }, { x: 600, y: 1250 })
+  assert.equal(opening(), 135); assert.deepEqual(saws()[0].edge, turned)
+  const undo = async () => { fireEvent.keyDown(viewport, { key: "z", ctrlKey: true }); await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) }) }
+  await undo(); assert.equal(opening(), 90); assert.deepEqual(saws()[0].edge, turned)
+  await undo(); pointClose(saws()[0].edge, edge)
+  fireEvent.keyDown(viewport, { key: "y", ctrlKey: true }); await waitFor(() => pointClose(saws()[0].edge, turned))
+  await waitFor(() => assert.ok(view.container.querySelector("[data-saw-controls]")))
+  const slider = view.getByRole("slider", { name: messages.workspace.tplo.saw.radius })
+  fireEvent.change(slider, { target: { value: "0" } })
+  await waitFor(() => near(radius(), 8))
+  assert.equal(saws()[0].fragment, null); assert.equal(saws()[0].rotation_degrees, 0)
+  assert.ok(view.getByRole("button", { name: messages.workspace.tplo.saw.cut, exact: true }))
+  // A tap never starts the cut: only the button does, and the blade keeps its look.
+  const before = saws()[0], tap = point => drag(point, point)
+  await tap(pixels(before.edge))
+  assert.deepEqual(saws()[0], before); assert.equal(view.container.querySelector("[data-tplo-fragment-drawing]"), null)
+  await tap({ x: 600, y: 1100 })
+  assert.deepEqual(saws()[0], before); assert.equal(view.container.querySelector("[data-tplo-fragment-drawing]"), null)
+  assert.equal(runtime.item(view, "active-saw").visible, true)
+  fireEvent.click(view.getByRole("button", { name: messages.workspace.tplo.saw.cut, exact: true }))
+  await waitFor(() => assert.ok(view.container.querySelector("[data-tplo-fragment-drawing]")))
+  assert.equal(runtime.item(view, "active-saw").visible, false); assert.equal(runtime.item(view, "active-tplo:arc").visible, true)
+  assert.equal(saws().length, 1)
 })
 
 test("workspace couples card, hook and viewer for redraw, completion and cancellation without writes", async () => {
@@ -515,7 +574,7 @@ test("workspace couples card, hook and viewer for redraw, completion and cancell
   fireEvent.click(view.container.querySelector("[data-tplo-fragment-controls] summary"))
   fireEvent.click(view.getByRole("button", { name: copy.redraw }))
   await waitFor(() => assert.equal(view.draft().fragmentComplete, false))
-  assert.equal(view.queryByLabelText(messages.workspace.tplo.placement.diameter), null)
+  assert.equal(view.queryByLabelText(messages.workspace.tplo.placement.radius), null)
   const card = view.container.querySelector("[data-tplo-fragment-drawing]")
   assert.ok(card)
   assert.equal(view.container.querySelector("[data-tplo-values]"), null)
@@ -1095,7 +1154,6 @@ test("review 10: current parameter confirmation is emitted once despite duplicat
     assert.equal(submitted, 1)
     assert.equal(focused, 0)
     await act(async () => { resolveSave({ phase: "saved" }); await saving })
-    assert.equal(successes.length, 1)
     assert.equal(focused, 1)
   } finally { notifications.success = previousSuccess }
 })

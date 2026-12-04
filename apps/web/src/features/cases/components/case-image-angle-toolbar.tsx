@@ -44,7 +44,7 @@ function CaseImageAngleToolbar({ name, editing, dirty, canAdjust, target, valueV
         <ViewerMeasurementVisibility boundary={boundary} label={menu("value")} actionLabel={t(valueVisible ? "hideValue" : "showValue")}
           visible={valueVisible} onToggle={onToggleValue} />
       </ViewerMeasurementSection> : null}
-      <div className="space-y-1 px-3 py-2.5">
+      <div className="space-y-1 p-1">
         <ViewerMeasurementAction boundary={boundary} disabled={!canStartNew} label={t("placement.new")} description={t("placement.newTip")}
           onClick={onNew} icon={<Plus aria-hidden="true" />} />
         {readError ? <ViewerMeasurementAction boundary={boundary} disabled={!canRetryRead} label={t("readAgain")} description={t("readErrorDescription")}

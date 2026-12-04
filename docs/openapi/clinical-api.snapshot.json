@@ -1,11 +1,11 @@
 {
-  "sourceUrl": "https://bwtp7pm5pc.execute-api.us-east-1.amazonaws.com/openapi.json",
-  "sourceFile": "clinical-api.published-2026-11-30.openapi.json",
+  "sourceUrl": "https://90u8x9culb.execute-api.us-east-2.amazonaws.com/openapi.json",
+  "sourceFile": "clinical-api.published-2026-12-03.openapi.json",
   "sourceKind": "Published OpenAPI snapshot downloaded over HTTPS; operational flows not verified",
   "retrievedAtUtc": null,
-  "retrievedOn": "2026-11-30",
+  "retrievedOn": "2026-12-03",
   "backendBranch": "master",
-  "backendRevision": "407339c1de073f4ea3cef2e68bcfd7ba0facc291",
+  "backendRevision": "8fbb7811203554f113252915c4a532729c0f1b58",
   "sourceGeneratedAtUtc": null,
   "openapiVersion": "3.1.0",
   "apiTitle": "VetOrthoPlan Backend API",
@@ -15,8 +15,8 @@
   "schemaCount": 73,
   "referenceCount": 181,
   "sourceByteLength": 83711,
-  "sourceSha256": "b5a412e364fedcee272b078c18f83030dae04666576c317ced62741be10214c5",
+  "sourceSha256": "f06b9c18405c2d7d0a9b7c24eafe35786efcb7b085016d08bcae0a11ed01f0e1",
   "byteLength": 83711,
-  "sha256": "b5a412e364fedcee272b078c18f83030dae04666576c317ced62741be10214c5",
+  "sha256": "f06b9c18405c2d7d0a9b7c24eafe35786efcb7b085016d08bcae0a11ed01f0e1",
   "generatedSha256": "5d9df78408fa918cc856fbdf7bf85ed44af1c7c666b7e876d83c5bd969b869ba"
 }

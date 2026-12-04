@@ -7,6 +7,7 @@ import type { IngestionReference } from "../types/ingestion-reference"
 import type { IngestionJob } from "../types/ingestion-job"
 import type { IngestionRetryState } from "../lib/ingestion-job-retry"
 import { caseImagesPollInterval } from "../lib/ingestion-query-options"
+import { isListedCaseImage } from "../lib/case-image-state"
 import { casesQueryKeys } from "./cases-query-keys"
 
 function useCaseImages(caseId: string, enabled = true, remembered: readonly IngestionReference[] = []) {
@@ -19,7 +20,7 @@ function useCaseImages(caseId: string, enabled = true, remembered: readonly Inge
       const deleted = client.getQueryData<string[]>(casesQueryKeys.deletedImages(caseId)) ?? []
       return images.filter(image => !deleted.includes(image.id))
     },
-    select: images => images.filter(image => !removed.data.includes(image.id)),
+    select: images => images.filter(image => isListedCaseImage(image) && !removed.data.includes(image.id)),
     enabled: enabled && Boolean(caseId),
     retry: (count, error) => error instanceof ImageReadError && error.retryable && count < 1,
     refetchInterval: query => caseImagesPollInterval(caseId, query.state.data ?? [], remembered, Boolean(query.state.error), jobId => {

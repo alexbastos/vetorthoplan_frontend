@@ -2,21 +2,13 @@ import { QueryObserver, type QueryClient } from "@tanstack/react-query"
 
 import { casesQueryKeys as keys } from "../hooks/cases-query-keys"
 import { SaveCalibrationSchema, type ImagePlan, type SaveCalibrationInput } from "../schemas/image-plan.schema"
-import { PlanSaveCommandSchema, SavePlanEditSchema, isAngleCommand, isCircleCommand, isDistanceCommand, isLandmarksCommand, isTploCommand, isViewerStateCommand, planCommandMatches, planCommandOwner, type PlanSaveCommand, type SavePlanEditInput } from "../schemas/image-plan-command.schema"
+import { PlanSaveCommandSchema, SavePlanEditSchema, isLandmarksCommand, isViewerStateCommand, planCommandMatches, planCommandOwner, type PlanSaveCommand, type SavePlanEditInput, type WorkspaceCommitInput } from "../schemas/image-plan-command.schema"
 import { fetchImagePlan, ImagePlanError, saveImageCalibration, saveImagePlanEdit } from "../services/image-plan-api"
 import { IDLE_CALIBRATION_SAVE, imagePlanSaveCommand, isPlanImageDeleted, type CalibrationSaveState, type PlanIdentity } from "./calibration-save-state"
 import { calibrationFromEditor, type CalibrationEditor } from "./calibration-editor"
 import type { ImageQualityDraft } from "./image-quality-draft"
 import { hasOtherImagePlanDraft } from "./image-plan-draft"
-import { distanceEditorHasChanges, distanceEditorMatchesCommand, type DistanceEditor } from "./distance-editor"
-import { acknowledgeDistanceAutosave, ownsDistanceAutosave } from "./distance-autosave"
-import { acknowledgeAngleAutosave, ownsAngleAutosave } from "./angle-autosave"
-import { acknowledgeCircleAutosave, ownsCircleAutosave } from "./circle-autosave"
-import { acknowledgeLandmarksAutosave, ownsLandmarksAutosave } from "./landmarks-autosave"
-import { angleEditorHasChanges, angleEditorMatchesCommand, angleObject, type AngleEditor } from "./angle-editor"
-import { circleEditorHasChanges, circleEditorMatchesCommand, circleObject, type CircleEditor } from "./circle-editor"
-import { landmarksEditorHasChanges, landmarksEditorMatchesCommand, type LandmarksEditor } from "./landmarks-editor"
-import { clearMatchingTploDraft, tploDraftHasChanges, tploDraftMatchesCommand, type TploDraft } from "./tplo-draft"
+import { hasWorkspaceChanges } from "./workspace-plan-draft"
 import { acknowledgeVisualCleanEditors, clinicalSnapshot } from "./viewer-state-clean-editors"
 
 type Options = { fetchImpl?: typeof fetch; checkOnly?: boolean }
@@ -64,8 +56,9 @@ const sameCommand = (left: PlanSaveCommand, right: PlanSaveCommand) => JSON.stri
 function sameCommandOwner(left: PlanSaveCommand, right: PlanSaveCommand): boolean {
   if (planCommandOwner(left) !== planCommandOwner(right)) return false
   if (!("kind" in left) || !("kind" in right)) return !("kind" in left) && !("kind" in right)
-  if (left.kind === "plan-reset" || right.kind === "plan-reset") return sameCommand(left, right)
   if (left.kind === "history-restore" || right.kind === "history-restore") return sameCommand(left, right)
+  // A later set replaces a refused one. An unresolved set is still checked as it was sent.
+  if (left.kind === "workspace-commit" || right.kind === "workspace-commit") return left.kind === right.kind
   if (left.kind === "radiographic-quality" || right.kind === "radiographic-quality") return left.kind === right.kind
   if (left.kind === "viewer-state-set" || right.kind === "viewer-state-set") return sameCommand(left, right)
   // References target the singleton field on this image, not an object UUID.
@@ -122,26 +115,8 @@ async function save(client: QueryClient, identity: PlanIdentity, input: PlanSave
     ? isViewerStateCommand(before.edit) && sameCommand(before.edit, input) && before.visualBaseline !== undefined ? before.visualBaseline
       : beforePlan?.revision === input.baseRevision ? clinicalSnapshot(beforePlan.document) : undefined
     : undefined
-  const distanceDraft = client.getQueryData<DistanceEditor | null>(keys.imageDistanceDraft(caseId, imageId))
-  const angleDraft = client.getQueryData<AngleEditor | null>(keys.imageAngleDraft(caseId, imageId))
-  const circleDraft = client.getQueryData<CircleEditor | null>(keys.imageCircleDraft(caseId, imageId))
-  const landmarksDraft = client.getQueryData<LandmarksEditor | null>(keys.imageLandmarksDraft(caseId, imageId))
-  const tploDraft = client.getQueryData<TploDraft | null>(keys.imageTploDraft(caseId, imageId))
-  const otherDraft = hasOtherImagePlanDraft(client, caseId, imageId, owner)
-    || (isDistanceCommand(input) && distanceDraft
-      && distanceEditorHasChanges(distanceDraft, client.getQueryData<ImagePlan>(planKey)) && !distanceEditorMatchesCommand(distanceDraft, input)
-      && !(ownsDistanceAutosave(distanceDraft, input) && !distanceDraft.autosave?.paused))
-    || (isAngleCommand(input) && angleDraft
-      && angleEditorHasChanges(angleDraft, client.getQueryData<ImagePlan>(planKey)) && !angleEditorMatchesCommand(angleDraft, input)
-      && !(ownsAngleAutosave(angleDraft, input) && !angleDraft.autosave?.paused))
-    || (isCircleCommand(input) && circleDraft
-      && circleEditorHasChanges(circleDraft, client.getQueryData<ImagePlan>(planKey)) && !circleEditorMatchesCommand(circleDraft, input)
-      && !(ownsCircleAutosave(circleDraft, input) && !circleDraft.autosave?.paused))
-    || (isLandmarksCommand(input) && landmarksDraft
-      && landmarksEditorHasChanges(landmarksDraft, client.getQueryData<ImagePlan>(planKey)) && !landmarksEditorMatchesCommand(landmarksDraft, input)
-      && !(ownsLandmarksAutosave(landmarksDraft, input) && landmarksDraft.kind === "landmarks-set" && !landmarksDraft.autosave?.paused))
-    || (isTploCommand(input) && tploDraft
-      && tploDraftHasChanges(tploDraft, client.getQueryData<ImagePlan>(planKey)) && !tploDraftMatchesCommand(tploDraft, input))
+  const otherDraft = owner !== "workspace" && hasOtherImagePlanDraft(client, caseId, imageId, owner)
+    || owner !== "workspace" && hasWorkspaceChanges(client, caseId, imageId)
   if (!checking && otherDraft) {
     return { phase: "error", code: "OPERATION_BLOCKED", ...intent(input) }
   }
@@ -161,31 +136,6 @@ async function save(client: QueryClient, identity: PlanIdentity, input: PlanSave
   ownsReceipt = () => Boolean(receiptQuery && client.getQueryCache().find({ queryKey: key, exact: true }) === receiptQuery)
   const publish = (state: CalibrationSaveState) => {
     if (removed()) return absent()
-    if (["checking", "uncertain", "error", "conflict"].includes(state.phase) && isLandmarksCommand(state.edit)) {
-      const draftKey = keys.imageLandmarksDraft(caseId, imageId)
-      const current = client.getQueryData<LandmarksEditor | null>(draftKey)
-      if (current?.kind === "landmarks-set" && ownsLandmarksAutosave(current, state.edit)) client.setQueryData(draftKey,
-        { ...current, autosave: { ...current.autosave!, paused: true } })
-    }
-    if (["checking", "uncertain", "error", "conflict"].includes(state.phase) && isCircleCommand(state.edit)) {
-      const draftKey = keys.imageCircleDraft(caseId, imageId)
-      const current = client.getQueryData<CircleEditor | null>(draftKey)
-      if (current && ownsCircleAutosave(current, state.edit)) client.setQueryData(draftKey,
-        { ...current, autosave: { ...current.autosave!, paused: true } })
-    }
-    if (["checking", "uncertain", "error", "conflict"].includes(state.phase) && isAngleCommand(state.edit)) {
-      const draftKey = keys.imageAngleDraft(caseId, imageId)
-      const current = client.getQueryData<AngleEditor | null>(draftKey)
-      if (current && ownsAngleAutosave(current, state.edit)) client.setQueryData(draftKey,
-        { ...current, autosave: { ...current.autosave!, paused: true } })
-    }
-    if (["checking", "uncertain", "error", "conflict"].includes(state.phase) && isDistanceCommand(state.edit)) {
-      const draftKey = keys.imageDistanceDraft(caseId, imageId)
-      const current = client.getQueryData<DistanceEditor | null>(draftKey)
-      if (current && ownsDistanceAutosave(current, state.edit)) {
-        client.setQueryData(draftKey, { ...current, autosave: { ...current.autosave!, paused: true } })
-      }
-    }
     if (state.phase === "saved" && state.edit?.kind === "radiographic-quality") {
       const draftKey = keys.imageQualityDraft(caseId, imageId)
       const current = client.getQueryData<ImageQualityDraft | null>(draftKey)
@@ -201,52 +151,6 @@ async function save(client: QueryClient, identity: PlanIdentity, input: PlanSave
       if (current?.baseRevision === state.draft.baseRevision
         && JSON.stringify(calibrationFromEditor(current)) === JSON.stringify(state.draft.calibration)) client.setQueryData(draftKey, null)
     }
-    if (state.phase === "saved" && isDistanceCommand(state.edit)) {
-      const draftKey = keys.imageDistanceDraft(caseId, imageId)
-      const current = client.getQueryData<DistanceEditor | null>(draftKey)
-      if (current && ownsDistanceAutosave(current, state.edit)) {
-        client.setQueryData(draftKey, acknowledgeDistanceAutosave(current, state.edit, client.getQueryData<ImagePlan>(planKey)))
-      } else if (current && distanceEditorMatchesCommand(current, state.edit)) client.setQueryData(draftKey, null)
-    }
-    if (state.phase === "saved" && isAngleCommand(state.edit)) {
-      const draftKey = keys.imageAngleDraft(caseId, imageId)
-      const current = client.getQueryData<AngleEditor | null>(draftKey)
-      // An old acknowledgement must not erase a newer placement or selection.
-      if (current && ownsAngleAutosave(current, state.edit)) {
-        client.setQueryData(draftKey, acknowledgeAngleAutosave(current, state.edit, client.getQueryData<ImagePlan>(planKey)))
-      } else if (!current || angleEditorMatchesCommand(current, state.edit)) {
-        if (current) client.setQueryData(draftKey, null)
-        const selectionKey = keys.imageAngleSelection(caseId, imageId)
-        const selected = client.getQueryData<string | null>(selectionKey)
-        const confirmed = client.getQueryData<ImagePlan>(planKey)
-        if (!selected || selected.toLowerCase() === state.edit.id.toLowerCase()) {
-          client.setQueryData(selectionKey, confirmed ? angleObject(confirmed, state.edit.id)?.id ?? null : null)
-        }
-      }
-    }
-    if (state.phase === "saved" && isCircleCommand(state.edit)) {
-      const draftKey = keys.imageCircleDraft(caseId, imageId)
-      const current = client.getQueryData<CircleEditor | null>(draftKey)
-      if (current && ownsCircleAutosave(current, state.edit)) {
-        client.setQueryData(draftKey, acknowledgeCircleAutosave(current, state.edit, client.getQueryData<ImagePlan>(planKey)))
-      } else if (!current || circleEditorMatchesCommand(current, state.edit)) {
-        if (current) client.setQueryData(draftKey, null)
-        const selectionKey = keys.imageCircleSelection(caseId, imageId)
-        const selected = client.getQueryData<string | null>(selectionKey)
-        const confirmed = client.getQueryData<ImagePlan>(planKey)
-        if (!selected || selected.toLowerCase() === state.edit.id.toLowerCase()) {
-          client.setQueryData(selectionKey, confirmed ? circleObject(confirmed, state.edit.id)?.id ?? null : null)
-        }
-      }
-    }
-    if (state.phase === "saved" && isLandmarksCommand(state.edit)) {
-      const draftKey = keys.imageLandmarksDraft(caseId, imageId)
-      const current = client.getQueryData<LandmarksEditor | null>(draftKey)
-      if (current && ownsLandmarksAutosave(current, state.edit)) {
-        client.setQueryData(draftKey, acknowledgeLandmarksAutosave(current, state.edit, client.getQueryData<ImagePlan>(planKey)))
-      } else if (current && landmarksEditorMatchesCommand(current, state.edit)) client.setQueryData(draftKey, null)
-    }
-    if (state.phase === "saved" && isTploCommand(state.edit)) clearMatchingTploDraft(client, identity, state.edit, tploDraft)
     client.setQueryData(key, state)
     return state
   }
@@ -337,6 +241,19 @@ function checkImagePlanSave(client: QueryClient, identity: PlanIdentity, expecte
   return requestSave(client, identity, command.data, { ...options, checkOnly: true })
 }
 
+/** Send an unconfirmed set again, unchanged. The plan was read at the same revision, and the revision
+ * check lets only one of the two writes succeed, so a delayed first one can never be applied twice. */
+function resendPlanCommit(client: QueryClient, identity: PlanIdentity, expected: WorkspaceCommitInput) {
+  const key = keys.imagePlanSave(identity.caseId, identity.imageId)
+  const receipt = client.getQueryData<CalibrationSaveState>(key)
+  if (receipt?.phase !== "uncertain" || receipt.code !== "SAVE_NOT_CONFIRMED" || !receipt.edit || isImagePlanSaveInFlight(client, identity)
+    || !sameCommand(receipt.edit, SavePlanEditSchema.parse(expected))) {
+    return Promise.resolve<CalibrationSaveState>({ phase: "uncertain", edit: expected })
+  }
+  client.setQueryData<CalibrationSaveState>(key, { phase: "error", edit: receipt.edit, code: receipt.code })
+  return requestPlanEditSave(client, identity, expected)
+}
+
 function discardPlanEditSave(client: QueryClient, identity: PlanIdentity, expected: SavePlanEditInput): boolean {
   const key = keys.imagePlanSave(identity.caseId, identity.imageId)
   const receipt = client.getQueryData<CalibrationSaveState>(key)
@@ -355,4 +272,4 @@ function discardPlanEditSave(client: QueryClient, identity: PlanIdentity, expect
   return true
 }
 
-export { requestCalibrationSave, requestPlanEditSave, checkImagePlanSave, discardPlanEditSave, isImagePlanSaveInFlight, subscribeImagePlanSave, waitForImagePlanSave }
+export { requestCalibrationSave, requestPlanEditSave, checkImagePlanSave, resendPlanCommit, discardPlanEditSave, isImagePlanSaveInFlight, subscribeImagePlanSave, waitForImagePlanSave }

@@ -16,7 +16,9 @@ import type { CirclePickObject } from "./circle-interaction"
 import { PaperLandmarksLayer, type LandmarksPaperStyle } from "./paper-landmarks-layer"
 import type { LandmarksEditorDrawing, LandmarksOverlayLayout } from "./landmarks-overlay-layout"
 import type { LandmarksPointName } from "./landmarks-editor"
-import { getViewerCameraProjection, type ViewerCamera } from "./viewer-camera"
+import { getViewerCameraProjection, transformViewerPoint, type ViewerCamera } from "./viewer-camera"
+import type { DistancePlacementView } from "./distance-creation-placement"
+import type { ViewerPlatform } from "./viewer-context-controller"
 import type { ViewerCameraPresentation } from "./viewer-camera-presentation"
 import { PaperRasterLayer } from "./paper-raster-layer"
 import type { ViewerRasterInput, ViewerRasterState } from "./viewer-raster-asset"
@@ -32,11 +34,14 @@ import { hitTestLandmarks } from "./landmarks-interaction"
 import { hitTestLineMarker } from "./line-marker-interaction"
 import { hitTestCircleMarker } from "./circle-marker-interaction"
 import { pickDistanceLine, type DistancePickLine } from "./distance-line-interaction"
-import { pickContextTarget, type ViewerContextShape } from "./viewer-context-controller"
+import type { SceneSelection, SceneTarget } from "./scene-selection"
+import { PaperSceneOrder } from "./paper-scene-order"
 import { LANDMARK_POINT_NAMES } from "./landmarks-editor"
 import type { LandmarksGeometry } from "./landmarks-geometry"
 import { tploRotationHandle } from "./tplo-rotation"
-import type { TploGeometry } from "./tplo-geometry"
+import { tploSaw, type TploGeometry } from "./tplo-geometry"
+import { updateLineEndCap } from "./paper-line-angle-lock"
+import type { LineMarker } from "./line-marker-interaction"
 
 type MarkerEndpoint = "start" | "end"
 type PaperMarkerView = {
@@ -44,7 +49,9 @@ type PaperMarkerView = {
   scale: number; pan: ImagePoint; mirrored: boolean
 }
 type PaperMarkerState = {
+  selection?: SceneSelection
   calibration?: boolean
+  lockAngle?: boolean
   view: PaperMarkerView; marker: CalibrationMarker | null; editable: boolean
   activePart: CircleHit; color: string; circleColor: string; circleStrokeWidth: number
   distances?: { layout: DistanceOverlayLayout; style: DistancePaperStyle }
@@ -60,6 +67,7 @@ class PaperMarkerScene {
   private readonly line: paper.Path
   private readonly circle: paper.Shape
   private readonly handles: Record<MarkerEndpoint, paper.Shape>
+  private readonly endCaps: Record<MarkerEndpoint, paper.Path>
   private readonly markerGroup: paper.Group
   private readonly distances: PaperDistanceLayer
   private readonly angles: PaperAngleLayer
@@ -67,6 +75,7 @@ class PaperMarkerScene {
   private readonly landmarks: PaperLandmarksLayer
   private readonly raster: PaperRasterLayer
   private readonly tplo: PaperTploLayer
+  private readonly order: PaperSceneOrder
   readonly measurementGeometry: PaperMeasurementGeometry
   private state: PaperMarkerState | null = null
   private expanded: MarkerEndpoint | null = null
@@ -88,7 +97,7 @@ class PaperMarkerScene {
       this.scope.setup("getContext" in surface ? surface : new this.scope.Size(surface.width, surface.height))
       this.scope.view.autoUpdate = false
       this.raster = new PaperRasterLayer(this.scope, () => { this.applyCamera(); this.draw() })
-      this.tplo = new PaperTploLayer(this.scope)
+      this.tplo = new PaperTploLayer(this.scope, () => this.draw())
       this.measurementGeometry = new PaperMeasurementGeometry(this.scope)
       this.distances = new PaperDistanceLayer(this.scope)
       this.angles = new PaperAngleLayer(this.scope)
@@ -98,7 +107,11 @@ class PaperMarkerScene {
       this.line = new this.scope.Path.Line({ from: [0, 0], to: [1, 0], name: "reference-line" })
       const handle = (name: MarkerEndpoint) => new this.scope.Shape.Circle({ center: [0, 0], radius: 1, name })
       this.handles = { start: handle("start"), end: handle("end") }
-      this.markerGroup = new this.scope.Group({ name: "active-marker", children: [this.circle, this.line, this.handles.start, this.handles.end] })
+      this.endCaps = { start: new this.scope.Path({ name: "lineEndSemiCircle:start" }), end: new this.scope.Path({ name: "lineEndSemiCircle:end" }) }
+      this.markerGroup = new this.scope.Group({ name: "active-marker", children: [this.circle, this.line,
+        this.handles.start, this.handles.end, this.endCaps.start, this.endCaps.end] })
+      this.order = new PaperSceneOrder(this.scope, [this.raster.root, this.tplo.root, this.distances.root,
+        this.circles.root, this.landmarks.root, this.angles.root, this.distances.crossingRoot, this.markerGroup])
     } catch (error) { this.scope.remove(); throw error }
   }
 
@@ -106,6 +119,7 @@ class PaperMarkerScene {
     if (this.disposed) return
     // Paper's constructors use the active scope, including retained items first created during updates.
     this.scope.activate()
+    this.order.restore()
     for (const [text, matrix] of this.textMatrices) if (text.isInserted()) text.matrix.set(matrix)
     this.textMatrices.clear()
     this.textPose = null
@@ -134,8 +148,9 @@ class PaperMarkerScene {
       state.circles?.style ?? { color: circleColor, strokeWidth: circleStrokeWidth, fontFamily: "sans-serif" })
     this.landmarks.update(state.landmarks?.layout, state.landmarks?.editor, view,
       state.landmarks?.style ?? { color, fontFamily: "sans-serif" })
+    this.tplo.setPrecision(this.toolPrecision?.family === "tplo" ? this.toolPrecision.point : null)
     this.tplo.update(state.tplo?.layout, state.tplo?.editor, state.tplo?.simulation, view,
-      state.tplo?.style ?? { cut: color, origin: circleColor, result: color, fontFamily: "sans-serif" })
+      state.tplo?.style ?? { blade: color, control: color, cut: color, origin: circleColor, result: color, fontFamily: "sans-serif" })
     this.markerGroup.visible = Boolean(marker)
     if (marker) {
       const { start, end } = marker.kind === "line" ? marker : circleDiameter(marker)
@@ -158,10 +173,15 @@ class PaperMarkerScene {
         item.position = new this.scope.Point(endpoint === "start" ? start : end)
         item.radius = (this.expanded === endpoint ? measurementMarkerStyle.precisionRadiusPx : measurementMarkerStyle.handleRadiusPx) / scale
         item.strokeWidth = measurementMarkerStyle.strokeWidthPx / scale
-        item.strokeColor = new this.scope.Color(color)
-        item.strokeColor.alpha = state.activePart === endpoint || this.expanded === endpoint ? 1 : 0.75
+        const angleLocked = Boolean(state.lockAngle && marker.kind === "line" && !state.calibration)
+        item.strokeColor = angleLocked ? null : new this.scope.Color(color)
+        if (item.strokeColor) item.strokeColor.alpha = state.activePart === endpoint || this.expanded === endpoint ? 1 : 0.75
         item.fillColor = new this.scope.Color(color)
         item.fillColor.alpha = 0.02
+        const cap = this.endCaps[endpoint]
+        cap.visible = editable && angleLocked
+        if (cap.visible) updateLineEndCap(this.scope, cap, endpoint === "start" ? start : end,
+          endpoint === "start" ? end : start, item.radius, color, item.strokeWidth)
       }
     }
     this.scope.project.activeLayer.visible = Boolean(this.raster.root.visible || this.tplo.root.visible || marker || this.distances.root.visible || this.angles.root.visible
@@ -194,6 +214,7 @@ class PaperMarkerScene {
     const target = this.toolPrecision
     return Boolean(target && (target.family === "angle" ? this.angles.hitTest(point) === target.point
       : target.family === "circle" ? this.circles.precisionTarget(point) === target.point
+      : target.family === "tplo" ? this.tplo.sawPart(point) === target.point
       : this.landmarks.hitTest(point) === target.point))
   }
 
@@ -220,9 +241,18 @@ class PaperMarkerScene {
     return input ? pickDistanceLine(input.point, allowed, selectedId, input.rect, input.view) : null
   }
 
-  pickContext(point: ImagePoint, shapes: readonly ViewerContextShape[], tolerancePx: number, selectedId: string | null) {
-    const input = this.pickingInput(point)
-    return input ? pickContextTarget(point, shapes, input.scale, tolerancePx, selectedId) : null
+  pickDistanceCrossing(point: ImagePoint) {
+    if (this.disposed) return null
+    const crossing = this.distances.pickCrossing(point), selection = this.state?.selection
+    if (crossing && selection && selection.family !== "distance" && selection.family !== "crossing"
+      && this.hitTestItem(point, 5, (item, type) => item.isDescendant(this.order.foreground)
+        && !(type === "fill" && (item.data.interior || (item.fillColor?.alpha ?? 1) < 0.01)))) return null
+    return crossing
+  }
+
+  projectLineEndpoint(marker: LineMarker, endpoint: MarkerEndpoint, point: ImagePoint) {
+    return this.disposed || !this.state ? null
+      : this.measurementGeometry.projectLineEndpoint(marker, endpoint, point, this.state.view)
   }
 
   private pickingInput(point: ImagePoint) {
@@ -245,14 +275,14 @@ class PaperMarkerScene {
       angle: this.angles.hitTest(point) ?? (angle ? hitTestAngle(at, angle, rect, view, measurementMarkerStyle.handleRadiusPx) : null),
       circle: this.circles.hitTest(point) ?? (circle ? hitTestCircle(at, circle, rect, view, measurementMarkerStyle.handleRadiusPx) : null),
       landmarks: this.landmarks.hitTest(point) ?? (landmarks ? hitTestLandmarks(at, landmarks, rect, view) : null),
-      tplo: this.tplo.hitTest(point) ?? (tplo?.geometry ? hitTestTplo(at, tplo.geometry, rect, view, tplo.focusedPart) : null),
+      tplo: this.tplo.hitTest(point) ?? (tplo?.geometry && !(tplo.editable && tploSaw(tplo.geometry)) ? hitTestTplo(at, tplo.geometry, rect, view, tplo.focusedPart) : null),
     }
   }
 
   blocksZoom(point: ImagePoint) {
     const input = this.pickingInput(point), state = this.state
     if (!input || !state) return true
-    if (this.hasNavigationTarget(point)) return true
+    if (this.pickDistanceCrossing(point) || this.hasNavigationTarget(point)) return true
     const { point: at, rect, view } = input
     const marker = this.localScene ? this.localScene.getSnapshot().marker : state.marker
     if (marker?.kind === "line" && hitTestLineMarker(at, marker, rect, view.widthPx, view.heightPx)) return true
@@ -281,9 +311,27 @@ class PaperMarkerScene {
   private draw() {
     if (this.disposed) return
     try {
+      this.order.update(this.foregroundItems())
       if (this.presentation && !this.cameraFrame) this.presentation.invalidate()
       else this.scope.view.update()
     } catch { this.fail() }
+  }
+
+  private foregroundItems(): paper.Item[] {
+    const state = this.state, selection = state?.selection
+    let items: paper.Item[] = []
+    if (selection?.family === "distance") items = this.distances.selectionItems([selection.id])
+    else if (selection?.family === "crossing") {
+      const ids = state?.distances?.layout.lines.filter(line => line.highlighted).map(line => line.id) ?? []
+      items = this.distances.selectionItems(ids, selection.id)
+    } else if (selection?.family === "angle") items = this.angles.selectionItems(selection.id)
+    else if (selection?.family === "circle") items = this.circles.selectionItems(selection.id)
+    else if (selection?.family === "tplo") items = this.tplo.selectionItems(selection.id)
+    else if (selection?.family === "landmarks") items = [this.landmarks.root]
+    if (state?.calibration || selection?.family === "distance" || selection?.family === "crossing" || state?.selection === undefined) {
+      items.push(this.markerGroup)
+    }
+    return items
   }
 
   isAvailable() { return !this.disposed }
@@ -305,6 +353,27 @@ class PaperMarkerScene {
         this.cameraFrame = false
       }
     })
+  }
+
+  /** Read the effective presentation, including a pose awaiting its next RAF.
+   * This is Paper's inverse viewport AABB and matrix rotation without flushing
+   * animation, changing the camera, or creating another View/canvas. */
+  distancePlacementView(platform: ViewerPlatform): DistancePlacementView | null {
+    if (this.disposed || !this.presentation) return null
+    const camera = this.presentation.getSnapshot()
+    const projection = camera && getViewerCameraProjection(camera)
+    if (!camera || !projection) return null
+    const { width, height } = camera.viewport
+    const corners = [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: 0, y: height }, { x: width, y: height }]
+      .map(point => transformViewerPoint(projection.inverse, point))
+    const points = corners.filter(point => point !== null)
+    if (points.length !== 4) return null
+    const x = Math.min(...points.map(point => point.x)), y = Math.min(...points.map(point => point.y))
+    const { a, b, c, d, tx, ty } = projection.matrix
+    return { bounds: { x, y, width: Math.max(...points.map(point => point.x)) - x,
+      height: Math.max(...points.map(point => point.y)) - y },
+      rotation: new this.scope.Matrix(a, b, c, d, tx, ty).rotation,
+      image: { ...camera.image }, referenceScale: camera.referenceScale, platform }
   }
 
   /** Camera-only movement never reconstructs clinical paths or calculates label layout. */
@@ -332,6 +401,13 @@ class PaperMarkerScene {
   }
 
   hitTestAngle(point: ImagePoint) { return this.disposed ? null : this.angles.hitTest(point) }
+  /** Null returns to the geometry of the open editor. */
+  previewSaw(geometry: TploGeometry | null, stretchPx?: number) {
+    if (this.disposed) return
+    this.scope.activate()
+    if (this.tplo.previewSaw(geometry, stretchPx)) this.draw()
+  }
+  sawPart(point: ImagePoint) { return this.disposed ? null : this.tplo.sawPart(point) }
   hitTestTplo(point: ImagePoint, preferred?: TploAdjustmentTarget, candidate?: TploGeometry | null) {
     return this.disposed ? null : this.tplo.hitTest(point, preferred, candidate)
   }
@@ -343,15 +419,33 @@ class PaperMarkerScene {
     return Boolean(this.hitTest(point) || this.angles.hitTest(point) || this.circles.hitTest(point) || this.landmarks.hitTest(point) || this.tplo.hitTest(point)
       || this.scope.project?.hitTest(new this.scope.Point(point), { fill: true, stroke: true, segments: true, tolerance: 0 }))
   }
-  navigationTarget(point: ImagePoint, tolerancePx: number) {
+  /** Topmost saved object drawn under the point, in Paper's visual order. Items that only assist another object are skipped.
+   * Inside the selected object, the empty interior of another one does not take the pointer. */
+  navigationTarget(point: ImagePoint, tolerancePx: number, drawnOnly = false): SceneTarget | null {
+    const hit = this.hitTestItem(point, tolerancePx, (item, type) => Boolean(this.ownerOf(item)) && !(drawnOnly && item.data.interior && type === "fill"))
+    return hit ? this.ownerOf(hit) : null
+  }
+  /** Whether the open editor has a stroke, handle or label drawn under the point, rather than only its empty interior. */
+  drawsEditorAt(point: ImagePoint, tolerancePx: number) {
+    return Boolean(this.hitTestItem(point, tolerancePx, item => {
+      for (let current: paper.Item | null = item; current; current = current.parent) if (current.name?.startsWith("active-")) return true
+      return false
+    }))
+  }
+  private hitTestItem(point: ImagePoint, tolerancePx: number, accepts: (item: paper.Item, type: string) => boolean): paper.Item | null {
     if (this.disposed) return null
     const scale = this.camera?.scale ?? this.state?.view.scale ?? 0
     if (!(scale > 0)) return null
-    const hit = this.scope.project?.hitTest(new this.scope.Point(point), { fill: true, stroke: true, tolerance: tolerancePx / scale })
-    let target: { family: string; id: string } | null = null
-    for (let item = hit?.item; item; item = item.parent) {
-      const match = /^(distance|angle|circle|tplo):(.+)$/.exec(item.name ?? "")
-      if (match) target = { family: match[1], id: match[2] }
+    return this.scope.project?.hitTest(new this.scope.Point(point), { fill: true, stroke: true, tolerance: tolerancePx / scale,
+      match: (hit: paper.HitResult) => accepts(hit.item, hit.type) })?.item ?? null
+  }
+  private ownerOf(item: paper.Item): SceneTarget | null {
+    let target: SceneTarget | null = null
+    for (let current: paper.Item | null = item; current; current = current.parent) {
+      const match = /^(distance|angle|circle|tplo):(.+)$/.exec(current.name ?? "")
+      if (match) target = { family: match[1] as "distance" | "angle" | "circle" | "tplo", id: match[2] }
+      else if (current.name === "landmarks") target = { family: "landmarks" }
+      else if (current.name === "tplo-simulation-contour" && current.data.id) target = { family: "tplo", id: current.data.id }
     }
     return target
   }
@@ -410,6 +504,12 @@ class PaperMarkerScene {
       this.line.lastSegment.point.set(end.x, end.y)
       this.handles.start.position = new this.scope.Point(start)
       this.handles.end.position = new this.scope.Point(end)
+      if (marker.kind === "line" && state.lockAngle && !state.calibration) {
+        for (const endpoint of ["start", "end"] as const) updateLineEndCap(this.scope, this.endCaps[endpoint],
+          endpoint === "start" ? start : end, endpoint === "start" ? end : start,
+          (this.expanded === endpoint ? measurementMarkerStyle.precisionRadiusPx : measurementMarkerStyle.handleRadiusPx) / state.view.scale,
+          state.color, this.handles[endpoint].strokeWidth)
+      }
       this.circle.visible = marker.kind === "circle"
       if (marker.kind === "circle") {
         this.circle.position = new this.scope.Point(marker.center)
@@ -422,7 +522,7 @@ class PaperMarkerScene {
   remove() {
     if (this.disposed) return
     this.disposed = true
-    this.unsubscribeCamera?.(); this.unsubscribeLocal?.(); this.raster.remove(); this.presentation = null
+    this.unsubscribeCamera?.(); this.unsubscribeLocal?.(); this.raster.remove(); this.tplo.stopMotion(); this.presentation = null
     this.textMatrices.clear(); this.measurementGeometry.remove(); this.scope.remove()
     this.state = this.localScene = null; this.camera = null
     this.unsubscribeCamera = this.unsubscribeLocal = undefined

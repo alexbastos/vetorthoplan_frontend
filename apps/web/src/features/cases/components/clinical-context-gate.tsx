@@ -1,7 +1,6 @@
 "use client"
 
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import Image from "next/image"
 import { usePathname } from "next/navigation"
 import { useTranslations } from "next-intl"
 import { useEffect, useState, type ReactNode } from "react"
@@ -85,8 +84,6 @@ function ClinicalContextNotice({ title, description, retryLabel, retrying, onRet
 }) {
   return <section className="flex min-h-full flex-1 items-center justify-center px-6 py-8 text-center">
     <div className="w-full max-w-sm">
-      <Image src="/images/cases/empty-animation-acess.svg" alt="" aria-hidden="true"
-        width={192} height={192} unoptimized className="mx-auto mb-4 size-40 object-contain sm:size-48 motion-reduce:hidden" />
       <div role={alert ? "alert" : undefined}>
         <h1 className="text-lg font-semibold text-foreground">{title}</h1>
         <p className="mt-2 text-sm leading-5 text-content-secondary">{description}</p>

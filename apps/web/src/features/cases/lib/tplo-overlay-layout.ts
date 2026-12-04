@@ -1,4 +1,5 @@
 import type { ImagePoint } from "../types/case-workspace"
+import { SAW_ARC_DEGREES, SAW_THICKNESS_MM } from "./crescentic-saw"
 import { tploInPixels, tploRadiusPx, type TploGeometry } from "./tplo-geometry"
 import type { SavedTplo } from "./tplo-result"
 import type { TploAdjustmentTarget, TploHit } from "./tplo-interaction"
@@ -8,6 +9,7 @@ import type { ViewerOverlayView } from "./viewer-editor"
 type TploOverlayData = {
   objects: readonly SavedTplo[]; selectedId: string | null
   labelOnlyId?: string | null; dirtyId?: string | null; showResult?: boolean
+  sawArcDegrees?: Readonly<Record<string, number>>; mmPerPixel?: number
 }
 type TploEditorDrawing = {
   id?: string; geometry: TploGeometry | null; editable: boolean; placement: TploPlacement | null
@@ -19,7 +21,8 @@ type TploDrawSaved = {
   source: "draft" | "official" | "unavailable"; value: string; title: string; label: ImagePoint | null
   result: readonly ImagePoint[] | null; pointSource?: "server" | "matrix"
 }
-type TploOverlayLayout = { items: readonly TploDrawSaved[] }
+/** The thickness is the real one, so it follows the zoom. */
+type TploOverlayLayout = { items: readonly TploDrawSaved[]; sawThicknessPx?: number }
 
 function tploSavedLabel(geometry: TploGeometry, value: string, view: ViewerOverlayView) {
   const pixel = 1 / view.scale, radius = tploRadiusPx(geometry)
@@ -38,20 +41,21 @@ function layoutTploOverlay(data: TploOverlayData, view: ViewerOverlayView, forma
   for (const item of ordered) {
     if (!item.origin) continue
     const id = item.object.id.toLowerCase(), selected = !item.ambiguous && id === selectedKey
-    const geometry = tploInPixels(item.origin, view), radius = tploRadiusPx(geometry)
+    const geometry = { ...tploInPixels(item.origin, view), arcDegrees: data.sawArcDegrees?.[id] ?? SAW_ARC_DEGREES }, radius = tploRadiusPx(geometry)
     if (!Number.isFinite(radius) || radius <= 0) continue
     const local = id === data.dirtyId?.toLowerCase() || selected && Boolean(view.activeGesture)
     const official = item.measurement.status === "available" && !local
     const value = item.measurement.status === "available" && !local
       ? format.values(item.measurement.radiusMm, item.measurement.rotationDegrees) : local ? format.draft : format.unavailable
-    const label = selected && !view.activeGesture ? tploSavedLabel(geometry, value, view) : null
+    // An uncut blade shows its size only in the panel.
+    const label = geometry.fragment && selected && !view.activeGesture ? tploSavedLabel(geometry, value, view) : null
     const result = selected && data.showResult && !local && item.simulation.status === "available" ? item.simulation : null
     items.push({ key: `${id}:${data.objects.indexOf(item)}`, id, geometry, selected, editing: id === data.labelOnlyId?.toLowerCase(),
       locked: item.object.locked, ambiguous: item.ambiguous, source: local ? "draft" : official ? "official" : "unavailable",
       value, title: `${item.object.label?.trim() || format.name(visible.indexOf(item) + 1)}: ${value}`,
       label, result: result?.pointsPx ?? null, pointSource: result?.pointSource })
   }
-  return { items }
+  return { items, sawThicknessPx: data.mmPerPixel ? SAW_THICKNESS_MM / data.mmPerPixel : undefined }
 }
 
 export { layoutTploOverlay, tploSavedLabel }

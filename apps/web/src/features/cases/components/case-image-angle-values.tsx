@@ -20,7 +20,7 @@ function CaseImageAngleValues({ angles, selectedId, selectionDisabled, onSelect,
       const name = angle.label?.trim() || t("defaultName", { index: index + 1 })
       const value = draft ? isAngleDegrees(draft.degrees) ? t("previewDegrees", { value: formatAngleDegrees(draft.degrees, format.number) }) : t("previewPending")
         : result.status === "available" ? formatAngleDegrees(result.degrees, format.number) : "—"
-      const description = draft ? t("previewValue") : result.status === "available" ? t("officialValue") : t(`unavailableReasons.${result.reason}`)
+      const description = draft || result.status === "available" && result.preview ? t("previewValue") : result.status === "available" ? t("officialValue") : t(`unavailableReasons.${result.reason}`)
       return <li key={`${angle.id}:${index}`}>
         <button aria-pressed={selected} aria-labelledby={`${id}-${index}-name ${id}-${index}-value`} aria-describedby={`${id}-${index}-status`}
           className="flex min-h-8 w-full items-center justify-start gap-2 rounded-[var(--radius-token-sm)] px-2 font-data text-xs font-medium tabular-nums outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white/70 aria-pressed:bg-white/20 disabled:cursor-not-allowed disabled:opacity-60"

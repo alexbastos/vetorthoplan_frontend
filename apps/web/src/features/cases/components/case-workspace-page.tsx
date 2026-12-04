@@ -25,6 +25,7 @@ import { imagePlanSaveOwner, imagePlanSaveSection, isCalibrationSaveLocked, type
 import { CaseContextDetails } from "./case-context-details"
 import { CaseFilesImportDialog } from "./case-files-import-dialog"
 import { CaseImagesList } from "./case-images-list"
+import { CaseImageReadError } from "./case-image-read-error"
 import { CaseImageWorkspace } from "./case-image-workspace"
 import { CaseWorkspacePanel, type WorkspacePanelSection } from "./case-workspace-panel"
 
@@ -61,6 +62,7 @@ function CaseWorkspacePage({ caseId }: CaseWorkspacePageProps) {
   const [uploadOpen, setUploadOpen] = useState(false)
   const uploadButtonRef = useRef<HTMLButtonElement>(null)
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null)
+  const [unreadableImageId, setUnreadableImageId] = useState<string | null>(null)
   useEffect(() => {
     if (selectedImageId && imagesQuery.data && !imagesQuery.data.some(image => image.id === selectedImageId)) setSelectedImageId(null)
   }, [imagesQuery.data, selectedImageId])
@@ -172,15 +174,15 @@ function CaseWorkspacePage({ caseId }: CaseWorkspacePageProps) {
       </header>
 
       <main className="grid min-h-0 flex-1 grid-cols-1 gap-3 px-3 py-3 sm:px-4 lg:grid-cols-[20rem_minmax(0,1fr)] lg:gap-3 lg:px-5">
-        {canShowPreview ? <CaseImageWorkspace cameraStore={cameraStore} {...panelProps} caseLocked={caseLocked} image={selectedImage} key={selectedImage.id} /> : <>
+        {canShowPreview && unreadableImageId !== selectedImage.id ? <CaseImageWorkspace cameraStore={cameraStore} {...panelProps} caseLocked={caseLocked} image={selectedImage} key={selectedImage.id} onReadError={() => setUnreadableImageId(selectedImage.id)} /> : <>
           <CaseWorkspacePanel {...panelProps} activeSection={activeSection === "calibration" || activeSection === "tools" ? "images" : activeSection} calibrationAvailable={false} />
-          <section className="order-2 flex min-h-[28rem] items-center justify-center overflow-hidden rounded-[var(--radius-token-md)] border border-border bg-[var(--case-viewer-shell)] px-6 text-center text-white lg:col-start-2 lg:row-start-1 lg:min-h-0 lg:order-none">
+          {canShowPreview ? <CaseImageReadError image={selectedImage} key={selectedImage.id} onReady={() => setUnreadableImageId(null)} /> : <section className="order-2 flex min-h-[28rem] items-center justify-center overflow-hidden rounded-[var(--radius-token-md)] border border-border bg-[var(--case-viewer-shell)] px-6 text-center text-white lg:col-start-2 lg:row-start-1 lg:min-h-0 lg:order-none">
           <div className="max-w-xs">
             <FileImage aria-hidden="true" className="mx-auto size-9 text-white/40" />
             <h2 className="mt-4 text-base font-semibold">{t(viewerTitle)}</h2>
             <p className="mt-2 text-[13px] leading-5 text-white/60">{t(viewerDescription)}</p>
           </div>
-        </section></>}
+        </section>}</>}
       </main>
       <CaseFilesImportDialog
         caseId={caseId}

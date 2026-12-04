@@ -71,29 +71,7 @@ const HistoryChangeSchema = z.discriminatedUnion("target", [
 const HistoryRestoreSchema = z.object({
   kind: z.literal("history-restore"), baseRevision, changes: z.array(HistoryChangeSchema).min(1).max(1005),
 }).strict().superRefine((value, context) => {
-  const scalarTargets = new Set<string>()
-  const objectIds = new Set<string>()
-  const insertionIndexes = new Set<number>()
-  value.changes.forEach((change, index) => {
-    if (change.target !== "object") {
-      if (scalarTargets.has(change.target)) context.addIssue({ code: "custom", path: ["changes", index, "target"], message: "A history target may appear only once" })
-      scalarTargets.add(change.target)
-    } else {
-      const id = change.id.toLowerCase()
-      if (change.before && change.before.id.toLowerCase() !== id || change.after && change.after.id.toLowerCase() !== id) {
-        context.addIssue({ code: "custom", path: ["changes", index], message: "An object history change must retain its ID" })
-      }
-      if (objectIds.has(id)) context.addIssue({ code: "custom", path: ["changes", index], message: "Object history IDs must be unique" })
-      else objectIds.add(id)
-      if (change.after) {
-        if (insertionIndexes.has(change.index)) context.addIssue({ code: "custom", path: ["changes", index, "index"], message: "Final object indexes must be unique" })
-        insertionIndexes.add(change.index)
-      }
-    }
-    if (stableHistoryValue(change.before) === stableHistoryValue(change.after)) {
-      context.addIssue({ code: "custom", path: ["changes", index], message: "A history change must change an input" })
-    }
-  })
+  refineHistoryChanges(value.changes, context)
 })
 
 type HistoryInputObject = z.infer<typeof HistoryInputObjectSchema>
@@ -116,6 +94,32 @@ const HistoryInputsSchema = z.object({
   landmarks: TploLandmarksInputSchema.nullable(), parameters: HistoryParametersSchema,
   quality: HistoryQualitySchema.nullable(),
 }).strict()
+
+function refineHistoryChanges(changes: readonly HistoryChange[], context: z.core.$RefinementCtx) {
+  const scalarTargets = new Set<string>()
+  const objectIds = new Set<string>()
+  const insertionIndexes = new Set<number>()
+  changes.forEach((change, index) => {
+    if (change.target !== "object") {
+      if (scalarTargets.has(change.target)) context.addIssue({ code: "custom", path: ["changes", index, "target"], message: "A history target may appear only once" })
+      scalarTargets.add(change.target)
+    } else {
+      const id = change.id.toLowerCase()
+      if (change.before && change.before.id.toLowerCase() !== id || change.after && change.after.id.toLowerCase() !== id) {
+        context.addIssue({ code: "custom", path: ["changes", index], message: "An object history change must retain its ID" })
+      }
+      if (objectIds.has(id)) context.addIssue({ code: "custom", path: ["changes", index], message: "Object history IDs must be unique" })
+      else objectIds.add(id)
+      if (change.after) {
+        if (insertionIndexes.has(change.index)) context.addIssue({ code: "custom", path: ["changes", index, "index"], message: "Final object indexes must be unique" })
+        insertionIndexes.add(change.index)
+      }
+    }
+    if (stableHistoryValue(change.before) === stableHistoryValue(change.after)) {
+      context.addIssue({ code: "custom", path: ["changes", index], message: "A history change must change an input" })
+    }
+  })
+}
 
 function historyInputs(document: PlanDocument): HistoryInputs {
   const objects = document.objects.flatMap(object => {
@@ -328,5 +332,6 @@ function invalidMutation(message: string): never {
   throw new z.ZodError([{ code: "custom", path: ["changes"], message }])
 }
 
-export { HistoryInputObjectSchema, HistoryRestoreSchema, historyInputs, historyChanges, applyHistoryRestore, historyRestoreMatches, stableHistoryValue }
-export type { HistoryInputObject, HistoryInputs, HistoryRestoreInput }
+export { HistoryInputObjectSchema, HistoryRestoreSchema, historyInputs, historyObjectInput, historyChanges, applyHistoryRestore, historyRestoreMatches,
+  HistoryChangeSchema, refineHistoryChanges, assertReciprocalLineQuads, replaceObjectInput, stableHistoryValue }
+export type { HistoryChange, HistoryInputObject, HistoryInputs, HistoryRestoreInput }

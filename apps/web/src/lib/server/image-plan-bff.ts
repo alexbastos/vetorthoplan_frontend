@@ -3,10 +3,12 @@ import "server-only"
 import type { GetImagePath, GetImagePlanPath, SaveImagePlanPath, SaveImagePlanRequest } from "@vetorthoplan/api-client/clinical-contract"
 import { z } from "zod"
 
+import type { HistoryChange } from "../../features/cases/schemas/image-plan-history.schema"
 import { ImagePlanSchema, SaveCalibrationSchema, UpstreamImagePlanSchema, type ImagePlan } from "../../features/cases/schemas/image-plan.schema"
 import { viewerStateMatches } from "../../features/cases/schemas/image-plan-viewer-state.schema"
 import { applyPlanCommand, hasUniquePlanObjectIds, isTploCommand, planCommandMatches, planCommandOwner,
-  isHistoryRestoreCommand, isViewerStateCommand, SavePlanEditTransportSchema, type PlanOperation } from "../../features/cases/schemas/image-plan-command.schema"
+  isHistoryRestoreCommand, isViewerStateCommand, isWorkspaceCommit, SavePlanEditTransportSchema, type PlanOperation } from "../../features/cases/schemas/image-plan-command.schema"
+import { preservesPlanInputs } from "../../features/cases/schemas/image-plan-commit.schema"
 import { ImageSchema } from "./case-images-bff"
 
 type Reader<Path> = (path: Path, signal?: AbortSignal) => Promise<{ status: number; data: unknown }>
@@ -83,33 +85,38 @@ async function savePlanCommand(caseId: string, imageId: string, input: PlanOpera
     const checked = await imageForPlan(caseId, imageId, readImage, signal)
     if (checked.error) return checked.error
     const image = checked.image!
-    if (isViewerStateCommand(input) && input.viewerState.camera) {
+    const commit = isWorkspaceCommit(input) ? input : null
+    const camera = (isViewerStateCommand(input) ? input : commit)?.viewerState?.camera
+    if (camera) {
       if (image.width_px === null || image.height_px === null) return failure(409, "IMAGE_DIMENSIONS_REQUIRED")
-      if (input.viewerState.camera.width_px !== image.width_px || input.viewerState.camera.height_px !== image.height_px) {
+      if (camera.width_px !== image.width_px || camera.height_px !== image.height_px) {
         return failure(400, "VALIDATION_ERROR")
       }
     }
     const owner = isTploCommand(input) ? "tplo" : planCommandOwner(input)
-    const planReset = "kind" in input && input.kind === "plan-reset"
-    const history = isHistoryRestoreCommand(input) ? input : null
-    const historyObjectChanges = history?.changes.filter((change): change is Extract<typeof change, { target: "object" }> => change.target === "object") ?? []
+    const history = isHistoryRestoreCommand(input) ? input : commit
+    const historyChanges: readonly HistoryChange[] = history?.changes ?? []
+    const historyObjectChanges = historyChanges.filter(change => change.target === "object")
     const historyObjectEdit = historyObjectChanges.length > 0
-    const historyRestoresCalibration = Boolean(history?.changes.some(change => change.target === "calibration" && change.after !== null))
-    const historyMeasurementEdit = historyObjectChanges.some(change =>
-      change.after !== null && ["LINE", "ANGLE", "CIRCLE"].includes(change.after.type))
+    const historyRestoresCalibration = historyChanges.some(change => change.target === "calibration" && change.after !== null)
+    // Removing a measure has the same gates as editing it, except when restoring history.
+    const historyMeasurementEdit = historyObjectChanges.some(change => {
+      const object = change.after ?? (commit && change.before)
+      return object && ["LINE", "ANGLE", "CIRCLE"].includes(object.type)
+    })
     const measurementEdit = owner === "distance" || owner === "angle" || owner === "circle" || historyMeasurementEdit
     // Object measures retain their existing Tools gates. TPA uses original
     // dimensions without requiring a scale. Clearing references edits no geometry.
     const landmarksGeometry = "kind" in input && input.kind === "landmarks-set"
-      || Boolean(history?.changes.some(change => change.target === "landmarks" && change.after !== null))
-    const calibrationGeometry = owner === "calibration" || Boolean(history?.changes.some(change => change.target === "calibration"))
+      || historyChanges.some(change => change.target === "landmarks" && change.after !== null)
+    const calibrationGeometry = owner === "calibration" || historyChanges.some(change => change.target === "calibration")
     const historyTploGeometry = historyObjectChanges.some(change => change.after?.type === "TPLO"
       && (change.before?.type !== "TPLO" || JSON.stringify([change.before.center, change.before.edge, change.before.rotation_degrees, change.before.fragment?.points])
         !== JSON.stringify([change.after.center, change.after.edge, change.after.rotation_degrees, change.after.fragment?.points])))
     const tploGeometry = "kind" in input && (input.kind === "tplo-create" || input.kind === "tplo-update") || historyTploGeometry
     const tploObjectEdit = isTploCommand(input) && input.kind !== "tplo-parameters-set"
       || historyObjectChanges.some(change => change.before?.type === "TPLO" || change.after?.type === "TPLO")
-    const geometryRequired = !planReset && (measurementEdit || calibrationGeometry || landmarksGeometry || tploGeometry)
+    const geometryRequired = measurementEdit || calibrationGeometry || landmarksGeometry || tploGeometry
     if (geometryRequired && (!image.width_px || !image.height_px)) return failure(409, "IMAGE_DIMENSIONS_REQUIRED")
     if (geometryRequired && image.kind === "DICOM" && [image.pixel_spacing_mm, image.imager_pixel_spacing_mm].some(spacing =>
       spacing && Math.abs(spacing[0] / spacing[1] - 1) > 1e-6)) return failure(409, "CALIBRATION_GEOMETRY_UNSUPPORTED")
@@ -119,7 +126,7 @@ async function savePlanCommand(caseId: string, imageId: string, input: PlanOpera
     if (!current) return failure(502, "INVALID_RESPONSE")
     if ((measurementEdit || tploObjectEdit || historyObjectEdit) && !hasUniquePlanObjectIds(current.document)) return failure(502, "INVALID_RESPONSE")
     if (current.revision !== input.baseRevision) return failure(409, "PLAN_REVISION_CONFLICT", false, current.revision)
-    if (!planReset && (measurementEdit || tploGeometry) && !current.document.calibration?.result && !historyRestoresCalibration) return failure(409, "CALIBRATION_REQUIRED")
+    if ((measurementEdit || tploGeometry) && !current.document.calibration?.result && !historyRestoresCalibration) return failure(409, "CALIBRATION_REQUIRED")
     if (signal?.aborted) return failure(503, "SERVICE_UNAVAILABLE")
     // Merge only the command's allowed field into the latest confirmed document.
     // The backend alone recomputes derived measurements and validates transitions.
@@ -137,11 +144,11 @@ async function savePlanCommand(caseId: string, imageId: string, input: PlanOpera
     if (saved.status !== 200) return mapStatus(saved.status, saved.data, true)
     const plan = projectPlan(saved.data, imageId)
     if (!plan || plan.revision !== current.revision + 1 || !planCommandMatches(plan, input)) return failure(502, "INVALID_RESPONSE", true)
-    if (isViewerStateCommand(input) && !sameDocumentExceptViewerState(plan.document, document)) {
-      return failure(502, "INVALID_RESPONSE", true)
-    }
-    if ((!("kind" in input) || input.kind !== "plan-reset") && !isViewerStateCommand(input)
-      && !viewerStateMatches(plan.document.viewer_state, current.document.viewer_state)) return failure(502, "INVALID_RESPONSE", true)
+    const visualOnly = isViewerStateCommand(input) || commit?.changes.length === 0
+    if (visualOnly && !sameDocumentExceptViewerState(plan.document, document)) return failure(502, "INVALID_RESPONSE", true)
+    if (commit && !preservesPlanInputs(document, plan.document)) return failure(502, "INVALID_RESPONSE", true)
+    if (!isViewerStateCommand(input)
+      && !viewerStateMatches(plan.document.viewer_state, document.viewer_state)) return failure(502, "INVALID_RESPONSE", true)
     return { status: 200, body: plan }
   } catch (error) {
     return failure(error instanceof SyntaxError ? 502 : 503, error instanceof SyntaxError ? "INVALID_RESPONSE" : "SERVICE_UNAVAILABLE", attempted)

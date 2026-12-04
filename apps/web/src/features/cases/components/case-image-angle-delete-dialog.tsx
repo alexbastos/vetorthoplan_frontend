@@ -7,17 +7,16 @@ import { ViewerMeasurementDeleteDialog } from "./viewer-measurement-delete-dialo
 
 function CaseImageAngleDeleteDialog({ deletion }: { deletion: AngleDeletionState }) {
   const t = useTranslations("cases.workspace.angle")
-  const { request, phase, pending, checkOnly, conflict, staleEditor, readError, dirty, canConfirm, canCancel } = deletion
+  const { request, conflict, staleEditor, readError, dirty, canConfirm, canCancel } = deletion
   if (!request) return null
-  const action = pending ? phase === "checking" ? "recovery.checking" : "deleting"
-    : checkOnly ? "checkDeletion" : readError ? "readAgain" : conflict ? "loadSaved" : "deleteAction"
-  const status = pending ? null : checkOnly ? "deleteUncertainDescription" : staleEditor ? "deleteStaleDescription" : readError ? "readErrorDescription"
-    : conflict ? "recovery.conflict" : phase === "error" ? "deleteErrorDescription" : null
+  const action = readError ? "readAgain" : conflict ? "loadSaved" : "deleteAction"
+  const status = staleEditor ? "deleteStaleDescription" : readError ? "readErrorDescription"
+    : conflict ? "recovery.conflict" : null
 
   return <ViewerMeasurementDeleteDialog kind="angle" title={t("deleteTitle")} description={t("deleteDescription", { name: request.name })}
     warning={dirty ? t("deleteUnsavedDescription") : undefined} status={status ? t(status) : undefined}
-    pending={pending} canCancel={canCancel} canConfirm={canConfirm} confirmLabel={t(action)}
-    neutralConfirm={checkOnly || conflict || readError} onCancel={deletion.cancel} onConfirm={() => void deletion.confirm()} />
+    pending={false} canCancel={canCancel} canConfirm={canConfirm} confirmLabel={t(action)}
+    neutralConfirm={conflict || readError} onCancel={deletion.cancel} onConfirm={() => void deletion.confirm()} />
 }
 
 export { CaseImageAngleDeleteDialog }

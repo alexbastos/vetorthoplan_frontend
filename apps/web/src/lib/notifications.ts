@@ -1,7 +1,13 @@
 import { toast as sonnerToast, type ExternalToast } from "sonner"
 
-type NotificationOptions = Omit<ExternalToast, "description" | "icon"> & {
+type NotificationOptions = Omit<ExternalToast, "description" | "icon" | "action" | "cancel" | "closeButton" | "onDismiss" | "onAutoClose"> & {
   description: string
+}
+
+// Notifications carry information. Editor commands belong to editor controls,
+// including for untyped callers and stale options from an earlier render.
+function informativeOptions(options: NotificationOptions): ExternalToast {
+  return { ...options, action: undefined, cancel: undefined, closeButton: false, onDismiss: undefined, onAutoClose: undefined }
 }
 
 type Notification = (title: string, options: NotificationOptions) => string | number
@@ -11,11 +17,11 @@ type Notification = (title: string, options: NotificationOptions) => string | nu
 const toast: Record<"success" | "error" | "warning" | "info" | "loading", Notification> & {
   dismiss: typeof sonnerToast.dismiss
 } = {
-  success: (title, options) => sonnerToast.success(title, options),
-  error: (title, options) => sonnerToast.error(title, options),
-  warning: (title, options) => sonnerToast.warning(title, options),
-  info: (title, options) => sonnerToast.info(title, options),
-  loading: (title, options) => sonnerToast.loading(title, options),
+  success: (title, options) => sonnerToast.success(title, informativeOptions(options)),
+  error: (title, options) => sonnerToast.error(title, informativeOptions(options)),
+  warning: (title, options) => sonnerToast.warning(title, informativeOptions(options)),
+  info: (title, options) => sonnerToast.info(title, informativeOptions(options)),
+  loading: (title, options) => sonnerToast.loading(title, informativeOptions(options)),
   dismiss: id => sonnerToast.dismiss(id),
 }
 

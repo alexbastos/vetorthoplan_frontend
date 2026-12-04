@@ -21,6 +21,154 @@ const state = (overrides = {}) => ({
   marker, editable: true, activePart: null, color: "#00d9ff", circleColor: "#d6c66b", circleStrokeWidth: 1.25, ...overrides,
 })
 
+test("scene ordering raises only the selection and preserves world geometry when restoring it", async () => {
+  const { default: paper } = await import("paper/dist/paper-core.js")
+  const { PaperSceneOrder } = await import("../src/features/cases/lib/paper-scene-order.ts")
+  const scope = new paper.PaperScope()
+  scope.setup(new paper.Size(600, 400))
+  try {
+    const raster = new scope.Group({ name: "raster" })
+    const cuts = new scope.Group({ name: "cuts", applyMatrix: false })
+    const measures = new scope.Group({ name: "measures" })
+    const first = new scope.Path.Line({ from: [20, 30], to: [80, 30], strokeColor: "red", insert: false })
+    const second = first.clone({ insert: false })
+    cuts.addChildren([first, second])
+    cuts.rotate(23, new scope.Point(0, 0)); cuts.translate(15, 40)
+    const order = new PaperSceneOrder(scope, [raster, cuts, measures])
+    const start = first.localToGlobal(first.firstSegment.point)
+    const finish = first.localToGlobal(first.lastSegment.point)
+    const unchanged = () => {
+      assert.ok(first.localToGlobal(first.firstSegment.point).getDistance(start) < 1e-8)
+      assert.ok(first.localToGlobal(first.lastSegment.point).getDistance(finish) < 1e-8)
+    }
+    order.update([first])
+    assert.equal(first.parent, order.foreground)
+    assert.equal(second.parent, cuts)
+    assert.ok(first.isAbove(measures))
+    unchanged()
+    order.update([first]); unchanged()
+    order.update([])
+    assert.deepEqual(cuts.children, [first, second])
+    assert.ok(cuts.isBelow(measures)); unchanged()
+    cuts.visible = false
+    order.update([first])
+    assert.equal(first.parent, cuts, "a hidden family must not become visible through selection")
+    cuts.visible = true
+    order.update([first])
+    cuts.remove()
+    order.update([])
+    assert.equal(first.isInserted(), false, "removing a family must not leave its focused object behind")
+  } finally { scope.project.remove() }
+})
+
+test("selected saw, measurement and crossing share visual priority without raising their siblings or raster", async () => {
+  const { layoutDistanceOverlay } = await import("../src/features/cases/lib/distance-overlay-layout.ts")
+  const scene = new PaperMarkerScene({ width: 600, height: 400 })
+  try {
+    const lines = [
+      { id: "a", start: { x: .2, y: .5 }, end: { x: .8, y: .5 } },
+      { id: "b", start: { x: .5, y: .1 }, end: { x: .5, y: .9 } },
+      { id: "c", start: { x: .7, y: .1 }, end: { x: .7, y: .9 } },
+    ]
+    const style = { measurement: "#00dbfe", anatomy: "#86ff7a", interest: "#d6c66b", comparison: "#f59e0b", circleStrokeWidth: 1.25, fontFamily: "Arial" }
+    const saw = id => ({ key: id, id, geometry: { center: { x: 500, y: 250 }, edge: { x: 650, y: 250 }, fragment: null, arcDegrees: 180 },
+      selected: false, editing: false, locked: false, ambiguous: false, source: "official", value: "18 mm", title: id, label: null, result: null })
+    const cuts = { layout: { items: [saw("saw-a"), saw("saw-b")] } }
+    const render = (selection, editor) => {
+      const layout = layoutDistanceOverlay({ distances: lines.map(line => ({ line, result: { status: "available", lengthMm: 30 } })),
+        selectedId: selection?.family === "distance" ? selection.id : null,
+        selectedCrossingId: selection?.family === "crossing" ? selection.id : null,
+        intersections: scene.measurementGeometry.intersections(lines, dimensions) }, { ...dimensions, scale: .5, mirrored: false },
+      { length: value => `${value} mm`, angle: value => `${value}°`, unavailable: "—" })
+      scene.update(state({ marker: null, selection, distances: { layout, style }, tplo: { ...cuts, editor } }))
+      assert.equal(scene.isAvailable(), true)
+    }
+    const item = name => scene.scope.project.getItem({ name })
+    render(null)
+    const line = item("distance:a"), sawA = item("tplo:saw-a"), sawB = item("tplo:saw-b")
+    assert.ok(line.isAbove(sawA))
+    assert.deepEqual(scene.navigationTarget({ x: 500, y: 250 }, 2), { family: "distance", id: "b" })
+    assert.equal(scene.pickDistanceCrossing({ x: 500, y: 250 }).id, "a:b")
+    render({ family: "tplo", id: "saw-a" })
+    assert.equal(sawA.parent.name, "selected-tools")
+    assert.equal(sawB.parent.name, "saved-tplo")
+    assert.ok(sawA.isAbove(line))
+    assert.deepEqual(scene.navigationTarget({ x: 500, y: 250 }, 2), { family: "tplo", id: "saw-a" })
+    assert.equal(scene.pickDistanceCrossing({ x: 500, y: 250 }), null, "a crossing behind the selected saw control must not steal its click")
+    render({ family: "tplo", id: "saw-a" }, { id: "saw-a", geometry: cuts.layout.items[0].geometry,
+      editable: true, placement: null, cursor: null, fragmentDrawing: false, hoveredPart: null })
+    assert.equal(item("active-saw").parent.name, "selected-tools")
+    assert.equal(item("active-tplo").parent.name, "selected-tools")
+    assert.equal(item("viewer-raster").parent.name, null)
+    assert.ok(item("viewer-raster").isBelow(item("tplo-graphics")))
+    render({ family: "distance", id: "a" })
+    assert.equal(sawA.parent.name, "saved-tplo")
+    assert.equal(line.parent.name, "selected-tools")
+    assert.deepEqual(scene.navigationTarget({ x: 500, y: 250 }, 2), { family: "distance", id: "a" })
+    render({ family: "crossing", id: "a:b" })
+    for (const name of ["distance:a", "distance:b", "intersection:a:b"]) assert.equal(item(name).parent.name, "selected-tools")
+    assert.equal(item("distance:c").parent.name, "saved-distances")
+    render(null)
+    assert.equal(item("distance:a"), line, "selection must retain the same Paper object")
+    assert.equal(line.parent.name, "saved-distances")
+    assert.equal(item("intersection:a:b").parent.name, "distance-crossings")
+    assert.equal(item("selected-tools").children.length, 0)
+    assert.ok(line.isAbove(sawA))
+    scene.update(state({ marker: null, selection: null }))
+    assert.equal(item("distance:a"), null)
+    assert.equal(item("tplo:saw-a"), null)
+    assert.equal(item("selected-tools").children.length, 0)
+  } finally { scene.remove() }
+})
+
+test("measurement line highlight follows selection and crossing rather than pending changes", async () => {
+  const { default: paper } = await import("paper/dist/paper-core.js")
+  const { PaperDistanceLayer } = await import("../src/features/cases/lib/paper-distance-layer.ts")
+  const { PaperMeasurementGeometry } = await import("../src/features/cases/lib/paper-measurement-geometry.ts")
+  const { layoutDistanceOverlay } = await import("../src/features/cases/lib/distance-overlay-layout.ts")
+  const scope = new paper.PaperScope()
+  scope.setup(new paper.Size(1000, 500))
+  try {
+    const layer = new PaperDistanceLayer(scope), geometry = new PaperMeasurementGeometry(scope)
+    const lines = [
+      { id: "a", start: { x: .2, y: .5 }, end: { x: .8, y: .5 } },
+      { id: "b", start: { x: .5, y: .1 }, end: { x: .5, y: .9 } },
+      { id: "c", start: { x: .7, y: .1 }, end: { x: .7, y: .9 } },
+    ]
+    const view = { ...dimensions, scale: .5, mirrored: false }
+    const labels = { length: value => `${value} mm`, angle: value => `${value}°`, unavailable: "—" }
+    const style = { measurement: "#00dbfe", anatomy: "#86ff7a", interest: "#d6c66b", comparison: "#f59e0b", circleStrokeWidth: 1.25, fontFamily: "Arial" }
+    const render = (items, selectedId, extra = {}) => {
+      const layout = layoutDistanceOverlay({ distances: items.map(line => ({ line, result: { status: "available", lengthMm: 30 } })),
+        selectedId, intersections: geometry.intersections(items, dimensions), ...extra }, view, labels)
+      layer.update(layout, view.scale, false, style)
+      return layout
+    }
+    const expectColors = expected => {
+      for (const [id, color] of Object.entries(expected)) {
+        const group = scope.project.getItem({ name: `distance:${id}` })
+        const line = group.children.find(child => child.className === "Path" && child.segments.length === 2)
+        assert.equal(line.strokeColor.toCSS(true), color)
+        assert.equal(line.strokeWidth * view.scale, 2)
+        const label = group.children.find(child => child.className === "PointText")
+        if (label.visible) assert.equal(label.fillColor.toCSS(true), color)
+      }
+    }
+    render(lines.slice(0, 1), null)
+    expectColors({ a: style.anatomy })
+    const retained = scope.project.getItem({ name: "distance:a" })
+    render(lines.slice(0, 1), "a")
+    expectColors({ a: style.measurement })
+    render(lines, "b")
+    expectColors({ a: style.anatomy, b: style.measurement, c: style.anatomy })
+    render(lines, "c", { selectedCrossingId: "a:b" })
+    expectColors({ a: style.measurement, b: style.measurement, c: style.anatomy })
+    render(lines, null, { preview: { id: "a", geometry: { start: lines[0].start, end: lines[0].end }, lengthMm: 31 } })
+    expectColors({ a: style.anatomy, b: style.anatomy, c: style.anatomy })
+    assert.equal(scope.project.getItem({ name: "distance:a" }), retained)
+  } finally { scope.project.remove() }
+})
+
 test("large-image calibration acknowledgement clears local pending after normalization and accepts a history restore", () => {
   const original = { widthPx: 50001, heightPx: 27003 }
   const center = { x: 25015.897897726278, y: 12007.604144473957 }, edge = { x: 43001.723974678396, y: 18004.30043629412 }
@@ -184,17 +332,11 @@ test("precision endpoint offsets retain subpixel adjustments and clamp at source
 })
 
 
-test("scene context picking preserves 5/15 CSS pixels, visibility and selected tie priority across zoom", () => {
+test("scene distance picking keeps its screen tolerance across zoom", () => {
   const scene = new PaperMarkerScene({ width: 600, height: 400 })
-  const shape = { id: "line", kind: "line", start: { x: 100, y: 100 }, end: { x: 500, y: 100 } }
   try {
     for (const scale of [0.1, 1, 4]) {
       scene.update(state({ marker: null, view: { ...state().view, scale } }))
-      const point = { x: 300, y: 100 + 10 / scale }
-      assert.equal(scene.pickContext(point, [shape], 5, null), null)
-      assert.equal(scene.pickContext(point, [shape], 15, null)?.id, "line")
-      assert.equal(scene.pickContext(point, [{ ...shape, visible: false }], 15, null), null)
-      assert.equal(scene.pickContext(point, [{ ...shape, id: "other" }, shape], 15, "line")?.id, "line")
       const lines = [{ id: "distance", start: { x: 0.1, y: 0.2 }, end: { x: 0.5, y: 0.2 } }]
       assert.equal(scene.pickDistance({ x: 300, y: 100 }, lines, null)?.id, "distance")
       assert.equal(scene.pickDistance({ x: 300, y: 100 + 30 / scale }, lines, null), null)
@@ -212,7 +354,6 @@ test("a disposed scene cannot resolve targets, resubscribe or revive graphics", 
   assert.equal(scene.hitTestCircle(point), null)
   assert.equal(scene.hitTestLandmarks(point), null)
   assert.equal(scene.hitTestTplo(point), null)
-  assert.equal(scene.pickContext(point, [], 5, null), null)
   assert.equal(scene.pickDistance(point, [], null), null)
   assert.equal(scene.pickAngle(point, [], null), null)
   assert.equal(scene.pickCircle(point, [], null), null)

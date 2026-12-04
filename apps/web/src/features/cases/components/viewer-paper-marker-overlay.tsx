@@ -36,7 +36,20 @@ type Props = Omit<PaperMarkerState, "color" | "circleColor" | "circleStrokeWidth
   onMeasurementGeometryReady?: (geometry: DistanceMeasurementGeometry | null) => void
 }
 
-function ViewerPaperMarkerOverlay({ sceneRef, onReady, distanceOverlay, angleOverlay, angleEditor, circleOverlay, circleEditor, landmarksOverlay, landmarksEditor, tploOverlay, tploEditor, simulation, onTextureState, activeGesture, localScene, onMeasurementGeometryReady, cameraPresentation, interactionKey, raster, onRasterState, onUnavailable, ...state }: Props) {
+/** Every family stays drawn while another is edited. Only a change in its own data rebuilds its labels. */
+function useOverlayData<Overlay extends object>(next: Overlay | undefined): Overlay | undefined {
+  const current = useRef(next)
+  const previous = current.current
+  if (!previous || !next || Object.keys({ ...previous, ...next }).some(name => {
+    const key = name as keyof Overlay
+    return previous[key] !== next[key] && typeof next[key] !== "function"
+  })) current.current = next
+  return current.current
+}
+
+function ViewerPaperMarkerOverlay({ sceneRef, onReady, distanceOverlay: distanceData, angleOverlay: angleData, angleEditor, circleOverlay: circleData, circleEditor, landmarksOverlay: landmarksData, landmarksEditor, tploOverlay: tploData, tploEditor, simulation, onTextureState, activeGesture, localScene, onMeasurementGeometryReady, cameraPresentation, interactionKey, raster, onRasterState, onUnavailable, ...state }: Props) {
+  const distanceOverlay = useOverlayData(distanceData), angleOverlay = useOverlayData(angleData), circleOverlay = useOverlayData(circleData)
+  const landmarksOverlay = useOverlayData(landmarksData), tploOverlay = useOverlayData(tploData)
   const format = useFormatter()
   const t = useTranslations("cases.workspace.distance")
   const tAngle = useTranslations("cases.workspace.angle")
@@ -146,10 +159,14 @@ function ViewerPaperMarkerOverlay({ sceneRef, onReady, distanceOverlay, angleOve
     scene.bindLocalScene(localScene ?? null)
     if (!styles) return
     const color = styles.getPropertyValue("--radiograph-mark-measurement").trim() || "#00d9ff"
+    const lineSelectedColor = styles.getPropertyValue("--radiograph-mark-line-selected").trim() || "#00dbfe"
+    const lineUnselectedColor = styles.getPropertyValue("--radiograph-mark-line-unselected").trim() || "#86ff7a"
     const circleColor = styles.getPropertyValue("--radiograph-mark-interest").trim() || "#d6c66b"
     const circleStrokeWidth = Number.parseFloat(styles.getPropertyValue("--radiograph-circle-stroke-width")) || 1.25
-    try { scene.update({ ...state, color, circleColor, circleStrokeWidth,
+    try { scene.update({ ...state, color: state.calibration ? color : lineSelectedColor, circleColor, circleStrokeWidth,
       tplo: tploOverlay || tploEditor || simulation ? { layout: tploLayout, editor: tploEditor, simulation, style: {
+        blade: styles.getPropertyValue("--radiograph-saw-blade").trim() || "#ff1414",
+        control: styles.getPropertyValue("--radiograph-saw-control").trim() || "#00dbfe",
         cut: styles.getPropertyValue("--radiograph-tplo-cut").trim() || "#ff9500",
         origin: styles.getPropertyValue("--radiograph-tplo-origin").trim() || circleColor,
         result: styles.getPropertyValue("--radiograph-tplo-result").trim() || "#f59e0b", fontFamily: styles.fontFamily,
@@ -159,8 +176,8 @@ function ViewerPaperMarkerOverlay({ sceneRef, onReady, distanceOverlay, angleOve
         style: { color: circleColor, strokeWidth: circleStrokeWidth, fontFamily: styles.fontFamily } } : undefined,
       landmarks: landmarksOverlay || landmarksEditor ? { layout: landmarksLayout, editor: landmarksEditor,
         style: { color: styles.getPropertyValue("--radiograph-mark-anatomy").trim() || "#00e676", fontFamily: styles.fontFamily } } : undefined,
-      distances: layout ? { layout, style: { measurement: color, interest: circleColor, circleStrokeWidth,
-        anatomy: styles.getPropertyValue("--radiograph-mark-anatomy").trim() || "#00e676",
+      distances: layout ? { layout, style: { measurement: lineSelectedColor, interest: circleColor, circleStrokeWidth,
+        anatomy: lineUnselectedColor,
         comparison: styles.getPropertyValue("--radiograph-mark-comparison").trim() || "#f59e0b", fontFamily: styles.fontFamily } } : undefined }) }
     catch { failScene.current(); return }
     if (scene.isAvailable()) latestReady.current(true)

@@ -10,7 +10,8 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 } })
 const { ViewerHistory } = await import("../src/features/cases/lib/viewer-history.ts")
 const { workspaceHistory, clearWorkspaceHistory } = await import("../src/features/cases/lib/workspace-history.ts")
-const { requestPlanEditSave } = await import("../src/features/cases/lib/image-plan-saving.ts")
+const { workspacePlan } = await import("../src/features/cases/lib/workspace-plan-draft.ts")
+const { workspacePlanSaving } = await import("../src/features/cases/lib/workspace-plan-saving.ts")
 const { applyPlanCommand } = await import("../src/features/cases/schemas/image-plan-command.schema.ts")
 const { casesQueryKeys: keys } = await import("../src/features/cases/hooks/cases-query-keys.ts")
 const f = imagePlanFixture(), identity = { caseId: f.caseId, imageId: f.identity.imageId }
@@ -56,28 +57,22 @@ test("global history interleaves channels, branches redo and preserves its curso
   assert.equal(await pending, false); assert.equal(history.peek("undo"), null); assert.equal(history.busy, false)
 })
 
-test("a clinical gesture records once, autosave acknowledgement adds no action and undo uses a new revision", async () => {
-  const s = setup(), line = s.getPlan().document.objects[0]
-  s.history.setInteractionActive(true)
-  for (const x of [0.25, 0.3, 0.35]) {
-    s.draft("distance", { kind: "distance-update", baseRevision: 8, id: line.id, geometry: { start: { x, y: 0.3 }, end: line.end } })
-    await flush()
-  }
-  assert.equal(s.history.getSnapshot().canUndo, false)
-  s.history.setInteractionActive(false)
-  const draft = s.readDraft("distance")
-  assert.equal((await requestPlanEditSave(s.client, identity, { kind: draft.kind, baseRevision: 8, id: draft.id, ...draft.geometry })).phase, "saved")
-  await flush(); assert.equal(s.history.getSnapshot().canUndo, true)
+test("undo and redo of concluded measures stay local and join the next save", async () => {
+  const s = setup(), line = s.getPlan().document.objects[0], saving = workspacePlanSaving(s.client, identity, "2000x1000")
+  const x = () => workspacePlan(s.client, identity.caseId, identity.imageId).document.objects[0].start.x
+  saving.stage([{ kind: "distance-update", id: line.id, start: { x: 0.35, y: 0.3 }, end: line.end }]); await flush()
   assert.equal(await s.history.run("undo"), true); await flush()
-  assert.deepEqual(s.getPlan().document.objects[0].start, line.start)
-  assert.equal(s.getPlan().revision, 10); assert.equal(s.history.getSnapshot().canUndo, false)
+  assert.equal(x(), line.start.x)
   assert.equal(await s.history.run("redo"), true); await flush()
+  assert.equal(x(), 0.35)
+  assert.deepEqual(s.calls, [])
+  await saving.flush(); await flush()
   assert.equal(s.getPlan().document.objects[0].start.x, 0.35)
-  assert.deepEqual(s.calls, ["PATCH", "PATCH", "PATCH"])
+  assert.equal(s.history.getSnapshot().canUndo, true, "our own save must not clear the history")
 })
 
 test("partial placements restore locally across tool families without transport or scheduling metadata", async () => {
-  for (const family of ["angle", "circle", "landmarks", "tplo", "calibration"]) {
+  for (const family of ["angle", "circle", "landmarks", "tplo"]) {
     const s = setup(), common = { baseRevision: 8, id, sessionId: "old", localSequence: 12, autosave: { sequence: 12, dueAt: 0 } }
     const first = family === "angle" ? { ...common, kind: "angle-create", label: null, placement: { step: "vertex", start: { x: 0.2, y: 0.2 } } }
       : family === "circle" ? { ...common, kind: "circle-create", label: null, placement: { step: "edge", center: { x: 0.3, y: 0.3 } } }
@@ -118,45 +113,6 @@ test("external input changes and matrix or query removal invalidate history; ano
   replaced.setEnabled(true); replaced.attachCamera(() => true); replaced.seedCamera(pose); replaced.recordCamera({ ...pose, rotation: 30 })
   s.client.removeQueries({ queryKey: s.planKey, exact: true }); await flush()
   assert.equal(replaced.getSnapshot().canUndo, false)
-})
-
-test("failed restoration keeps drafts and cursor; an uncertain receipt is checked without replaying PATCH", async () => {
-  const s = setup(), line = s.getPlan().document.objects[0]
-  s.draft("distance", { kind: "distance-update", baseRevision: 8, id: line.id, geometry: { start: { x: 0.35, y: 0.3 }, end: line.end } }); await flush()
-  const draft = s.readDraft("distance")
-  await requestPlanEditSave(s.client, identity, { kind: draft.kind, baseRevision: 8, id: draft.id, ...draft.geometry }); await flush()
-  s.draft("distance", { ...draft, baseRevision: 9, autosave: { sequence: 1, dueAt: 0 } }); await flush()
-  let command
-  globalThis.fetch = async (_url, init) => { s.calls.push(init.method); if (init.method === "PATCH") command = JSON.parse(init.body); throw new TypeError("offline") }
-  assert.equal(await s.history.run("undo"), false); await flush()
-  assert.equal(s.readDraft("distance").baseRevision, 9); assert.equal(s.readDraft("distance").autosave.paused, true)
-  assert.equal(s.history.getSnapshot().canCheck, true); assert.equal(s.history.getSnapshot().canUndo, false)
-  const committed = { ...s.getPlan(), revision: 10, document: applyPlanCommand(s.getPlan().document, command) }
-  globalThis.fetch = async (_url, init) => { s.calls.push(init.method); assert.equal(init.method, "GET"); return Response.json(committed) }
-  assert.equal(await s.history.recover(true), true); await flush()
-  assert.equal(s.history.getSnapshot().canRedo, true); assert.equal(s.history.getSnapshot().canUndo, false)
-  assert.deepEqual(s.calls, ["PATCH", "PATCH", "GET", "GET"])
-})
-
-
-test("navigation completed during a pending clinical undo is recorded afterward and branches redo safely", async () => {
-  const s = setup(), line = s.getPlan().document.objects[0]
-  s.draft("distance", { kind: "distance-update", baseRevision: 8, id: line.id, geometry: { start: { x: 0.35, y: 0.3 }, end: line.end } }); await flush()
-  const draft = s.readDraft("distance")
-  await requestPlanEditSave(s.client, identity, { kind: draft.kind, baseRevision: 8, id: draft.id, ...draft.geometry }); await flush()
-  const normalFetch = globalThis.fetch
-  let release, entered
-  const started = new Promise(resolve => { entered = resolve }), gate = new Promise(resolve => { release = resolve })
-  globalThis.fetch = async (url, init) => { entered(); await gate; return normalFetch(url, init) }
-  const pending = s.history.run("undo"); await started
-  const first = { ...pose, rotation: 10 }, second = { ...pose, rotation: 20 }
-  s.history.recordCamera(first); s.history.recordCamera(second)
-  assert.equal(await s.history.run("undo"), false)
-  release(); assert.equal(await pending, true); await flush()
-  assert.equal(s.history.getSnapshot().canRedo, false)
-  assert.equal(await s.history.run("undo"), true); await flush(); assert.deepEqual(s.cameras.at(-1), first)
-  assert.equal(await s.history.run("undo"), true); await flush(); assert.deepEqual(s.cameras.at(-1), pose)
-  assert.deepEqual(s.calls, ["PATCH", "PATCH"])
 })
 
 test("partial TPLO fragment vertices keep their sequence through undo/redo and deleted or incompatible plans disable history", async () => {

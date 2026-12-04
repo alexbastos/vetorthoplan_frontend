@@ -8,7 +8,7 @@ import { hasCircleDraft } from "./circle-draft"
 import { hasLandmarksDraft } from "./landmarks-draft"
 import { hasTploDraft, tploDraftHasChanges, type TploDraft } from "./tplo-draft"
 import { casesQueryKeys as keys } from "../hooks/cases-query-keys"
-import type { ImagePlan } from "../schemas/image-plan.schema"
+import { hasWorkspaceChanges, workspacePlan } from "./workspace-plan-draft"
 import { angleEditorHasChanges, type AngleEditor } from "./angle-editor"
 import { distanceEditorHasChanges, type DistanceEditor } from "./distance-editor"
 import { circleEditorHasChanges, type CircleEditor } from "./circle-editor"
@@ -31,9 +31,15 @@ function hasPlanDraft(client: QueryClient, caseId: string, imageId?: string, exc
     const receipt = query.state.data as ImagePlanSaveState | undefined
     if (!receipt || receipt.phase === "idle" || receipt.phase === "saved") return false
     const owner = imagePlanSaveOwner(receipt)
-    if (owner === "viewer") return false
+    if (owner === "viewer" || owner === "workspace") return false
     return owner !== null && owner !== excluding
   })
+}
+
+/** Anything the user would lose by leaving: open drafts plus changes waiting for the next save.
+ * A calibration in progress is simply cancelled. */
+function hasUnsavedPlanChanges(client: QueryClient, caseId: string, imageId?: string): boolean {
+  return hasPlanDraft(client, caseId, imageId, "calibration") || hasWorkspaceChanges(client, caseId, imageId)
 }
 
 function hasImagePlanDraft(client: QueryClient, caseId: string, imageId?: string): boolean {
@@ -48,7 +54,7 @@ function hasOtherImagePlanDraft(client: QueryClient, caseId: string, imageId: st
 // changes. Selection and the confirmed plan stay untouched.
 function closeOtherCleanMeasurementEditor(client: QueryClient, caseId: string, imageId: string, owner: "distance" | "angle" | "circle" | "landmarks" | "tplo"): boolean {
   if (hasOtherImagePlanDraft(client, caseId, imageId, owner)) return false
-  const plan = client.getQueryData<ImagePlan>(keys.imagePlan(caseId, imageId))
+  const plan = workspacePlan(client, caseId, imageId)
   if (owner !== "distance") {
     const key = keys.imageDistanceDraft(caseId, imageId)
     const editor = client.getQueryData<DistanceEditor | null>(key)
@@ -92,5 +98,5 @@ function closeOtherCleanMeasurementEditor(client: QueryClient, caseId: string, i
   return true
 }
 
-export { hasImagePlanDraft, hasOtherImagePlanDraft, closeOtherCleanMeasurementEditor }
+export { hasImagePlanDraft, hasUnsavedPlanChanges, hasOtherImagePlanDraft, closeOtherCleanMeasurementEditor }
 export type { PlanDraftOwner }

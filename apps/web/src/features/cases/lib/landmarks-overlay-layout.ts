@@ -70,7 +70,7 @@ function layoutLandmarksOverlay(data: LandmarksOverlayData, view: ViewerOverlayV
   const pixel = 1 / view.scale, marginX = Math.min((value.length * 3.5 + 4) * pixel, view.widthPx / 2), marginY = Math.min(12 * pixel, view.heightPx / 2)
   return { ...(data.labelOnly ? { points: [], segments: [] } : layoutLandmarksDrawing(points, view)), value,
     source: data.preview ? "preview" : tpa?.status === "available" ? "official" : "unavailable", revision: data.preview ? undefined : data.saved?.revision,
-    label: data.valueVisible !== false && (!view.activeGesture || data.preview) ? {
+    label: data.valueVisible !== false && (!view.activeGesture || !data.labelOnly || data.preview) ? {
       x: Math.max(marginX, Math.min(view.widthPx - marginX, (points.plateau_cranial.x + points.plateau_caudal.x) / 2)),
       y: Math.max(marginY, Math.min(view.heightPx - marginY, (points.plateau_cranial.y + points.plateau_caudal.y) / 2 - 32 * pixel)),
     } : null }

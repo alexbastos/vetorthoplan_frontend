@@ -1,12 +1,16 @@
 "use client"
 
-import { workspacePlanReset } from "../lib/workspace-plan-reset"
+import { reloadWorkspace } from "../lib/workspace-reload"
+import { fetchImagePlan } from "../services/image-plan-api"
+import type { ImagePlan } from "../schemas/image-plan.schema"
+import { hasWorkspaceChanges, workspacePlan } from "../lib/workspace-plan-draft"
+import { workspacePlanSaving } from "../lib/workspace-plan-saving"
 import { workspaceHistory } from "../lib/workspace-history"
-import { workspaceViewerState } from "../lib/workspace-viewer-state"
+import { existingWorkspaceViewerState, workspaceViewerState } from "../lib/workspace-viewer-state"
 import { useViewerStateLifecycle } from "../hooks/use-viewer-state-lifecycle"
 
 import type { ViewerCameraStore } from "../lib/viewer-camera-store"
-import { RotateCcw } from "lucide-react"
+import { Menu } from "lucide-react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useTranslations } from "next-intl"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type KeyboardEvent } from "react"
@@ -31,13 +35,14 @@ import { useAngleDeletion } from "../hooks/use-angle-deletion"
 import { useCircleDeletion } from "../hooks/use-circle-deletion"
 import { useLandmarksDeletion } from "../hooks/use-landmarks-deletion"
 import { useImageDisplaySettings } from "../hooks/use-image-display-settings"
-import { hasImagePlanDraft } from "../lib/image-plan-draft"
+import { closeOtherCleanMeasurementEditor, hasImagePlanDraft, hasUnsavedPlanChanges } from "../lib/image-plan-draft"
 import { hasConfirmedImageScale } from "../lib/calibration-product-state"
 import { selectSavedDistances } from "../lib/distance-result"
 import { selectSavedAngles } from "../lib/angle-result"
 import { circleMeasureFor, selectSavedCircles } from "../lib/circle-result"
 import { selectSavedLandmarks } from "../lib/landmarks-result"
 import { selectSavedTplo } from "../lib/tplo-result"
+import { SAW_ARC_DEGREES } from "../lib/crescentic-saw"
 import { tploInPixels, tploRadiusMm, type TploGeometry } from "../lib/tplo-geometry"
 import { tploEditorPlacement } from "../lib/tplo-placement"
 import { tploValuesPreview, type ViewerTploSimulation } from "../lib/tplo-preview"
@@ -50,36 +55,34 @@ import { tploClinicalProtocolQueryOptions } from "../lib/tplo-reference-query-op
 import { circleValuesPreview, type CirclePreview } from "../lib/circle-preview"
 import { circleHasValidRadius, type CircleGeometry } from "../lib/circle-geometry"
 import { angleDegreesPreview, type AnglePreview } from "../lib/angle-preview"
-import type { CircleEditor } from "../lib/circle-editor"
-import type { AngleEditor } from "../lib/angle-editor"
 import type { AngleGeometry } from "../lib/angle-geometry"
 import { calibrationDistanceLine } from "../lib/calibration-distance"
+import { CalibrationMeasureIntent, type CalibrationMeasureToken } from "../lib/calibration-measure-intent"
 import { distanceLengthPreview, type DistancePreview } from "../lib/distance-preview"
-import type { DistanceMeasurementGeometry } from "../lib/distance-measurement-geometry"
+import { distancePairKey, type DistanceMeasurementGeometry } from "../lib/distance-measurement-geometry"
+import { lastDistanceInProject, placeDistanceInView, type DistancePlacementReader, type DistanceCreationResult, type DistanceRepositionResult } from "../lib/distance-creation-placement"
 import { lineQuadrants, type DistanceQuadrant } from "../lib/line-quadrants"
 import { sameDistanceGeometry, type DistanceEditor, type DistanceGeometry } from "../lib/distance-editor"
-import { segmentMeasureFor, type SegmentMeasure } from "../lib/segment-measure"
-import { calibrationMatches, type ImagePlan } from "../schemas/image-plan.schema"
-import { hasUniquePlanObjectIds, isDistanceCommand, planCommandMatches, type SaveLandmarksInput } from "../schemas/image-plan-command.schema"
+import { isSceneTarget, sceneFocusExit, sceneSelection, type SceneFamily, type SceneSelection, type SceneTarget } from "../lib/scene-selection"
+import { segmentMeasureFor } from "../lib/segment-measure"
+import { hasUniquePlanObjectIds, tploCommandMatchesDocument, type SaveLandmarksInput } from "../schemas/image-plan-command.schema"
 import { imagePlanSaveOwner, imagePlanSaveSection, isCalibrationSaveLocked, type ImagePlanSaveState } from "../lib/calibration-save-state"
 import type { CaseImage } from "../types/case-image"
 import { CaseImageCalibrationPanel } from "./case-image-calibration-panel"
 import { CaseImageOptionsPanel } from "./case-image-options-panel"
 import { CaseImageToolsPanel } from "./case-image-tools-panel"
 import { CaseImageDistanceValues } from "./case-image-distance-values"
+import { CaseImageDistanceCrossingToolbar } from "./case-image-distance-crossing-toolbar"
 import { CaseImageDistanceToolbar } from "./case-image-distance-toolbar"
 import { CaseImageDistanceActions } from "./case-image-distance-actions"
 import { CaseImageDistanceDeleteDialog } from "./case-image-distance-delete-dialog"
-import { CaseImageAngleRecovery } from "./case-image-angle-recovery"
-import { CaseImageCircleRecovery } from "./case-image-circle-recovery"
-import { CaseImageLandmarksRecovery } from "./case-image-landmarks-recovery"
-import { CaseImageTploRecovery } from "./case-image-tplo-recovery"
 import { CaseImageTploSaved } from "./case-image-tplo-saved"
 import { CaseImageTploValues } from "./case-image-tplo-values"
 import { CaseImageTploActions } from "./case-image-tplo-actions"
 import { CaseImageTploDeleteDialog } from "./case-image-tplo-delete-dialog"
 import { CaseImageTploDeleteButton, CaseImageTploNewAction } from "./case-image-tplo-menu-actions"
 import { CaseImageTploParameters } from "./case-image-tplo-parameters"
+import { CaseImageSawControls } from "./case-image-saw-controls"
 import { CaseImageTploCutControls } from "./case-image-tplo-cut-controls"
 import { CaseImageTploFragmentControls } from "./case-image-tplo-fragment-controls"
 import { CaseImageTploFragmentActions, CaseImageTploFragmentDrawing } from "./case-image-tplo-fragment-drawing"
@@ -110,44 +113,50 @@ import { casesQueryKeys as keys } from "../hooks/cases-query-keys"
 import { CasePreviewPanel } from "./case-preview-panel"
 import { CaseWorkspacePanel, type WorkspacePanelSection } from "./case-workspace-panel"
 import type { ViewerTool } from "./case-image-viewer"
+import { ViewerButton } from "./viewer-toolbar"
 
 type DistanceDeletionRequest = { id: string; baseRevision: number; name: string; caseId: string; imageId: string; client: ReturnType<typeof useQueryClient> }
-type MeasurementChoice = { tool: "distance" | "angle" | "circle" | "landmarks" | "tplo"; caseId: string; imageId: string; client: ReturnType<typeof useQueryClient> }
+/** Family in contextual focus. Each hook remembers its own object; only this choice gives it handles and a panel. */
+type MeasurementChoice = { tool: SceneFamily; caseId: string; imageId: string; client: ReturnType<typeof useQueryClient> }
 
-function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange, caseContext, imageList, imageActions, caseLocked }: {
+type SceneRequest = SceneSelection | { open: SceneFamily | "calibration" }
+
+function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange, caseContext, imageList, imageActions, caseLocked, onReadError }: {
   cameraStore?: ViewerCameraStore
   image: CaseImage; activeSection: WorkspacePanelSection; onSectionChange: (section: WorkspacePanelSection) => void;
   caseContext: ReactNode; imageList: ReactNode; imageActions: ReactNode; caseLocked: boolean
+  /** The plan could not be read after every attempt. The image closes and keeps its unsaved changes. */
+  onReadError: () => void
 }) {
   const t = useTranslations("cases.workspace.calibration")
   const tImage = useTranslations("cases.workspace.image")
+  const tPanel = useTranslations("cases.workspace.panel")
   const tDistance = useTranslations("cases.workspace.distance")
   const tAngle = useTranslations("cases.workspace.angle")
   const tCircle = useTranslations("cases.workspace.circle")
   const tLandmarks = useTranslations("cases.workspace.landmarks")
   const tTplo = useTranslations("cases.workspace.tplo")
+  const tViewer = useTranslations("cases.workspace.viewer")
   const client = useQueryClient()
+  const calibrationMatrix = JSON.stringify([image.widthPx, image.heightPx, image.kind, image.pixelSpacingMm, image.imagerPixelSpacingMm])
+  const calibrationContext = useMemo(() => ({ client, caseId: image.caseId, imageId: image.id,
+    matrix: calibrationMatrix, measure: new CalibrationMeasureIntent(() => existingWorkspaceViewerState(client,
+      { caseId: image.caseId, imageId: image.id })?.holdClinicalCreation()) }), [client, image.caseId, image.id, calibrationMatrix])
+  const currentCalibrationContext = useRef(calibrationContext)
+  currentCalibrationContext.current = calibrationContext
+  const calibrationAvailable = useRef(true)
+  calibrationAvailable.current = !caseLocked && image.status === "READY"
+  useEffect(() => () => calibrationContext.measure.cancel(), [calibrationContext])
   const history = useMemo(() => workspaceHistory(client, { caseId: image.caseId, imageId: image.id },
     JSON.stringify([image.widthPx, image.heightPx, image.kind, image.pixelSpacingMm, image.imagerPixelSpacingMm])),
     [client, image.caseId, image.id, image.widthPx, image.heightPx, image.kind, image.pixelSpacingMm, image.imagerPixelSpacingMm])
-  useEffect(() => { history.setEnabled(image.status === "READY" && !caseLocked); return () => history.setEnabled(false) }, [history, image.status, caseLocked])
-  const planReset = useMemo(() => workspacePlanReset(client, { caseId: image.caseId, imageId: image.id }, history.matrix), [client, image.caseId, image.id, history])
-  useEffect(() => { planReset.setEnabled(image.status === "READY" && !caseLocked); return () => planReset.setEnabled(false) }, [planReset, image.status, caseLocked])
-  const resetState = useSyncExternalStore(planReset.subscribe, planReset.getSnapshot, planReset.getSnapshot)
-  const resetApplied = useRef({ controller: planReset, version: resetState.version })
-  useLayoutEffect(() => {
-    if (resetApplied.current.controller !== planReset) { resetApplied.current = { controller: planReset, version: resetState.version }; return }
-    if (resetApplied.current.version === resetState.version) return
-    resetApplied.current.version = resetState.version
-    setCalibrationRequested(false); setIntroductionRequested(false); setDistanceRequested(false); setMeasurementChoice(null)
-    setNextDistanceAfterGuide(null); setCalibrationHandoff(null); setTploHandoff(null); setLandmarksMethodRequest(null)
-    setDistanceGesture(null); setAngleGesture(null); setCircleGesture(null); setLandmarksGesture(null); setTploGesture(null); setTploRotationGesture(null)
-    setRequestedDistanceDeletion(null); setTool("pan")
-    introductionConfirmed.current = false; distanceBeforeCalibration.current = null; calibrationEntry.current++
-    onSectionChange("calibration")
-  }, [planReset, resetState.version, onSectionChange])
+  const planSaving = useMemo(() => workspacePlanSaving(client, { caseId: image.caseId, imageId: image.id }, history.matrix),
+    [client, image.caseId, image.id, history])
   const preview = useCaseImagePreview(image)
   const calibration = useImageCalibration(image, preview.ready, caseLocked)
+  calibrationAvailable.current = !caseLocked && image.status === "READY" && !calibration.deleting
+  const calibrationConflicted = useRef(false)
+  calibrationConflicted.current = calibration.needsRebase
   const visual = useMemo(() => workspaceViewerState(client, { caseId: image.caseId, imageId: image.id }, history.matrix,
     { widthPx: image.widthPx, heightPx: image.heightPx }), [client, image.caseId, image.id, image.widthPx, image.heightPx, history.matrix])
   useViewerStateLifecycle(visual, image.status === "READY" && !caseLocked)
@@ -155,9 +164,9 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   const discardCalibrationDraft = calibration.discard
   const { registerUnsavedChangesHandler } = useUnsavedChangesGuard()
   const [tool, setTool] = useState<ViewerTool>("pan")
-  const [distanceRequested, setDistanceRequested] = useState(false)
-  const [nextDistanceAfterGuide, setNextDistanceAfterGuide] = useState<{ id: string; revision: number; entry: number; client: typeof client } | null>(null)
   const [measurementChoice, setMeasurementChoice] = useState<MeasurementChoice | null>(null)
+  const [crossingSelection, setCrossingSelection] = useState<{ context: typeof calibrationContext; id: string } | null>(null)
+  const [sceneRequest, setSceneRequest] = useState<{ context: typeof calibrationContext; request: SceneRequest } | null>(null)
   const [distanceTarget, setDistanceTarget] = useState<DistanceAdjustmentTarget>("body")
   const [angleTarget, setAngleTarget] = useState<AngleAdjustmentTarget>("body")
   const [circleTarget, setCircleTarget] = useState<CircleAdjustmentTarget>("body")
@@ -182,110 +191,119 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   scope.current = { client, caseId: image.caseId, imageId: image.id }
   const [calibrationRequested, setCalibrationRequested] = useState(false)
   const [calibrationHandoff, setCalibrationHandoff] = useState<{
-    id: string | null; revision: number; createFirst: boolean; caseId: string; imageId: string; client: typeof client
+    context: typeof calibrationContext; token: CalibrationMeasureToken; revision: number
+    planQuery: object | undefined
   } | null>(null)
+  useEffect(() => {
+    if (caseLocked || image.status !== "READY" || calibrationConflicted.current) {
+      calibrationContext.measure.cancel()
+      calibrationSession.current = null
+      setCalibrationHandoff(null)
+      setCalibrationFitRequest(null)
+    }
+  }, [calibrationContext, caseLocked, image.status, calibration.needsRebase])
   const [calibrationFitRequest, setCalibrationFitRequest] = useState<{
-    client: typeof client; caseId: string; imageId: string; entry: number; consume: () => boolean
+    context: typeof calibrationContext
+    client: typeof client; caseId: string; imageId: string; entry: number; consume: () => boolean; applied: boolean; onApplied: () => void
   } | null>(null)
+  const [distancePlacement, setDistancePlacement] = useState<{
+    client: typeof client; caseId: string; imageId: string; read: DistancePlacementReader
+  } | null>(null)
+  const onDistancePlacementReady = useCallback((read: DistancePlacementReader | null) => {
+    if (scope.current.client !== client || scope.current.caseId !== image.caseId || scope.current.imageId !== image.id) return
+    setDistancePlacement(read ? { client, caseId: image.caseId, imageId: image.id, read } : null)
+  }, [client, image.caseId, image.id])
   const [introductionRequested, setIntroductionRequested] = useState(false)
   const calibrationEditing = calibrationRequested || calibration.hasChanges
-    || Boolean(calibration.receipt.draft && calibration.receipt.phase !== "idle" && calibration.receipt.phase !== "saved")
+  // Undoing a measure would open its editor over the calibration line.
+  const historyAvailable = image.status === "READY" && !caseLocked && !calibrationEditing
+  useEffect(() => { history.setEnabled(historyAvailable); return () => history.setEnabled(false) }, [history, historyAvailable])
   const requestedMeasurement = measurementChoice?.client === client && measurementChoice.caseId === image.caseId && measurementChoice.imageId === image.id
     ? measurementChoice.tool : null
-  const distance = useImageDistance(image, preview.ready, caseLocked, calibrationEditing)
-  const angle = useImageAngle(image, preview.ready, caseLocked, { active: activeSection === "tools", calibrationEditing })
-  const angleRecovery = angle.recovery
+  function readDistancePlacement() {
+    if (calibrationFitRequest?.context === calibrationContext && calibrationFitRequest.client === client && calibrationFitRequest.caseId === image.caseId
+      && calibrationFitRequest.imageId === image.id && calibrationFitRequest.entry === calibrationEntry.current && !calibrationFitRequest.applied) return null
+    return distancePlacement?.client === client && distancePlacement.caseId === image.caseId && distancePlacement.imageId === image.id
+      ? distancePlacement.read() : null
+  }
+  const distance = useImageDistance(image, preview.ready, caseLocked, calibrationEditing, readDistancePlacement)
+  // Objects stay selectable whatever section the side panel shows.
+  const angle = useImageAngle(image, preview.ready, caseLocked, { active: true, calibrationEditing })
   const circle = useImageCircle(image, preview.ready, caseLocked, {
-    active: activeSection === "tools", toolActive: requestedMeasurement === "circle", calibrationEditing,
+    active: true, toolActive: requestedMeasurement === "circle", calibrationEditing,
   })
-  const circleRecovery = circle.recovery
   const landmarks = useImageLandmarks(image, preview.ready, caseLocked, {
-    active: activeSection === "tools", toolActive: requestedMeasurement === "landmarks", calibrationEditing,
+    active: true, toolActive: requestedMeasurement === "landmarks", calibrationEditing,
   })
-  const landmarksRecovery = landmarks.recovery
   const tplo = useImageTplo(image, preview.ready, caseLocked, {
-    active: activeSection === "tools", toolActive: requestedMeasurement === "tplo", calibrationEditing,
+    active: true, toolActive: requestedMeasurement === "tplo", calibrationEditing, readPlacementView: readDistancePlacement,
   })
-  const tploRecovery = tplo.recovery
-  const tploIntent = Boolean(tplo.editor || tploRecovery.active)
-  const landmarksIntent = Boolean(landmarks.editor || landmarksRecovery.active)
-  const circleIntent = Boolean(circle.editor || circleRecovery.active)
-  const angleIntent = Boolean(angle.editor || angleRecovery.active)
-  const distanceIntent = Boolean(distance.editor || isDistanceCommand(distance.receipt.edit) && distance.receipt.phase !== "idle" && distance.receipt.phase !== "saved")
-  const activeMeasurement = tploIntent ? "tplo" : landmarksIntent ? "landmarks" : circleIntent ? "circle" : angleIntent ? "angle" : distanceIntent ? "distance" : requestedMeasurement
-    ?? (circle.selectedId ? "circle" : angle.selectedId ? "angle" : distance.selectedId || distanceRequested ? "distance" : null)
-  const clinicalProtocol = useQuery({ ...tploClinicalProtocolQueryOptions({ enabled: activeSection === "tools" && activeMeasurement === "landmarks"
+  const tploIntent = Boolean(tplo.editor)
+  const editedFamily: SceneFamily | null = tploIntent ? "tplo" : landmarks.editor ? "landmarks" : circle.editor ? "circle" : angle.editor ? "angle" : distance.editor ? "distance" : null
+  const activeMeasurement = editedFamily ?? requestedMeasurement
+  const clinicalProtocol = useQuery({ ...tploClinicalProtocolQueryOptions({ enabled: activeMeasurement === "landmarks"
     && preview.ready && !caseLocked && !landmarks.deleting }), staleTime: Infinity, gcTime: Infinity })
-  const measurementIntent = distanceIntent || angleIntent || circleIntent || landmarksIntent || tploIntent
+  const measurementIntent = editedFamily !== null
+  // An editor reopened by recovery or history brings its own focus.
   useEffect(() => {
-    if (tploIntent && requestedMeasurement !== "tplo") {
-      setMeasurementChoice({ tool: "tplo", client, caseId: image.caseId, imageId: image.id })
-    }
-  }, [tploIntent, requestedMeasurement, client, image.caseId, image.id])
-  useEffect(() => {
-    if (!tploIntent && landmarksIntent && requestedMeasurement !== "landmarks") {
-      setMeasurementChoice({ tool: "landmarks", client, caseId: image.caseId, imageId: image.id })
-    }
-  }, [tploIntent, landmarksIntent, requestedMeasurement, client, image.caseId, image.id])
-  // Keep a restored circle's recovery controls selected when returning to Tools.
-  useEffect(() => {
-    if (!tploIntent && !landmarksIntent && circleIntent && requestedMeasurement && requestedMeasurement !== "circle") {
-      setMeasurementChoice({ tool: "circle", client, caseId: image.caseId, imageId: image.id })
-    }
-  }, [tploIntent, landmarksIntent, circleIntent, requestedMeasurement, client, image.caseId, image.id])
+    if (editedFamily && requestedMeasurement !== editedFamily) setMeasurementChoice({ tool: editedFamily, client, caseId: image.caseId, imageId: image.id })
+  }, [editedFamily, requestedMeasurement, client, image.caseId, image.id])
   const cachedTools = preview.ready && !distance.deleting && distance.planQuery.isError && hasConfirmedImageScale(distance.plan, image.id)
   const toolsAvailable = Boolean(tploIntent || !calibrationEditing && (calibration.measurementEligible || measurementIntent || cachedTools || distance.recoveringSaved
     || preview.ready && !caseLocked && (requestedMeasurement === "tplo" || tplo.plan?.document.objects.some(object => object.type === "TPLO" && object.visible !== false))))
   const distanceActions = useDistanceSaveActions(distance, onDistanceSaved)
-  const cancelDistanceAutosave = distanceActions.cancelAutosave
   const angleActions = useAngleSaveActions(angle, { caseId: image.caseId, imageId: image.id }, onAngleSaved)
   const circleActions = useCircleSaveActions(circle, { caseId: image.caseId, imageId: image.id }, onCircleSaved)
   const landmarksActions = useLandmarksSaveActions(landmarks, { caseId: image.caseId, imageId: image.id }, onLandmarksSaved)
   const angleDeletion = useAngleDeletion(image, angle, angleActions, onAngleSaved)
   const circleDeletion = useCircleDeletion(image, circle, circleActions, onCircleSaved)
   const landmarksDeletion = useLandmarksDeletion(image, landmarks, landmarksActions, onLandmarksSaved)
-  useEffect(() => {
-    if (landmarksDeletion.committed && activeSection !== "tools") onSectionChange("tools")
-  }, [landmarksDeletion.committed, activeSection, onSectionChange])
-  useEffect(() => {
-    if (!angleDeletion.committed) return
-    if (activeSection !== "tools") onSectionChange("tools")
-  }, [angleDeletion.committed, activeSection, onSectionChange])
-  useEffect(() => {
-    if (!circleDeletion.committed) return
-    if (activeSection !== "tools") onSectionChange("tools")
-  }, [circleDeletion.committed, activeSection, onSectionChange])
-  const distances = useMemo(() => selectSavedDistances(distance.plan, { readError: distance.planQuery.isError }),
-    [distance.plan, distance.planQuery.isError])
-  const angles = useMemo(() => selectSavedAngles(angle.plan, { readError: angle.planQuery.isError }), [angle.plan, angle.planQuery.isError])
+  // Objects not yet confirmed have no official result. Show the same local preview used while adjusting them.
+  const confirmedObjects = useMemo(() => new Set<unknown>(calibration.planQuery.data?.document.objects), [calibration.planQuery.data])
+  const dimensions = useMemo(() => ({ widthPx: image.widthPx ?? 0, heightPx: image.heightPx ?? 0 }), [image.widthPx, image.heightPx])
+  const distances = useMemo(() => selectSavedDistances(distance.plan, { readError: distance.planQuery.isError }).map(item => {
+    if (item.result.status === "available" || item.result.reason !== "missing" || confirmedObjects.has(item.line)) return item
+    const lengthMm = distanceLengthPreview(item.line, dimensions, distance.plan?.document.calibration ?? null, measurementGeometry)
+    return lengthMm === null ? item : { ...item, result: { status: "available" as const, lengthMm, preview: true as const } }
+  }), [distance.plan, distance.planQuery.isError, confirmedObjects, dimensions, measurementGeometry])
+  const angles = useMemo(() => selectSavedAngles(angle.plan, { readError: angle.planQuery.isError }).map(item => {
+    if (item.result.status === "available" || item.result.reason !== "missing" || confirmedObjects.has(item.angle)) return item
+    const degrees = angleDegreesPreview(item.angle)
+    return degrees === null ? item : { ...item, result: { status: "available" as const, degrees, preview: true as const } }
+  }), [angle.plan, angle.planQuery.isError, confirmedObjects])
   const circleDrawingAvailable = Boolean(image.widthPx && image.heightPx)
-  const circles = useMemo(() => selectSavedCircles(circle.plan, { readError: circle.planQuery.isError, dimensionsAvailable: circleDrawingAvailable }), [circle.plan, circle.planQuery.isError, circleDrawingAvailable])
+  const circles = useMemo(() => selectSavedCircles(circle.plan, { readError: circle.planQuery.isError, dimensionsAvailable: circleDrawingAvailable }).map(item => {
+    if (item.result.status === "available" || item.result.reason !== "missing" || confirmedObjects.has(item.circle)) return item
+    const values = circleValuesPreview(item.circle, dimensions, circle.plan?.document.calibration ?? null)
+    return values === null ? item : { ...item, result: { status: "available" as const, values, preview: true as const } }
+  }), [circle.plan, circle.planQuery.isError, circleDrawingAvailable, confirmedObjects, dimensions])
   const landmarksDimensionsAvailable = typeof image.widthPx === "number" && Number.isFinite(image.widthPx) && image.widthPx > 0
     && typeof image.heightPx === "number" && Number.isFinite(image.heightPx) && image.heightPx > 0
   const landmarksReadUnverified = landmarks.planQuery.isError || !landmarks.plan
     || landmarks.plan.imageId.toLowerCase() !== image.id.toLowerCase()
-    || ["saving", "checking", "uncertain", "conflict"].includes(landmarks.receipt.phase)
-  const savedLandmarks = selectSavedLandmarks(landmarks.plan, {
+  const savedLandmarks = useMemo(() => selectSavedLandmarks(landmarks.plan, {
     expectedImageId: image.id, dimensionsAvailable: landmarksDimensionsAvailable,
     readError: landmarksReadUnverified,
-  })
+  }), [landmarks.plan, image.id, landmarksDimensionsAvailable, landmarksReadUnverified])
   // Guard the render immediately when changing image or losing a confirmed
   // scale; then synchronize the parent's selection so Tools cannot reopen itself.
-  const panelSection = activeSection === "tools" && !toolsAvailable ? "calibration" : activeSection
-  const tploVisible = panelSection === "tools" && activeMeasurement === "tplo"
+  const needsScale = !hasConfirmedImageScale(distance.plan, image.id)
+  const toolsListed = toolsAvailable || !calibrationEditing && preview.ready && !caseLocked && !calibration.deleting && !calibration.issue && Boolean(distance.plan)
+  const panelSection = activeSection === "tools" && !toolsListed ? "calibration" : activeSection
+  const lastMenuSection = useRef<"tools" | "calibration">("calibration")
+  useEffect(() => {
+    if (panelSection === "tools" || panelSection === "calibration") lastMenuSection.current = panelSection
+  }, [panelSection])
+  const tploVisible = toolsAvailable && activeMeasurement === "tplo"
   const tploDrawingAvailable = tplo.issue !== "dimensions"
-  // Normal writes keep the editor in place. Interrupted receipts still expose
-  // GET-only verification, including saving/checking restored without a request.
-  const tploRecoveryVisible = tploRecovery.active && (!tploRecovery.pending
-    || ["uncertain", "conflict", "error"].includes(tploRecovery.receipt.phase))
-  const tploReadUnverified = tplo.planQuery.isError || ["saving", "checking", "uncertain", "conflict"].includes(tplo.receipt.phase)
+  const tploReadUnverified = tplo.planQuery.isError
   const savedTplo = useMemo(() => selectSavedTplo(tplo.plan, {
     dimensions: landmarksDimensionsAvailable ? { widthPx: image.widthPx!, heightPx: image.heightPx! } : null,
     expectedImageId: image.id, geometryIssue: tplo.issue,
     readError: tploReadUnverified,
   }), [tplo.plan, image.widthPx, image.heightPx, image.id, landmarksDimensionsAvailable, tplo.issue, tploReadUnverified])
   const tploSelectionVisible = savedTplo.find(item => item.object.id.toLowerCase() === tplo.selectedId?.toLowerCase())?.object.visible !== false
-  const visibleTploEditor = tploVisible && !tploRecoveryVisible && tplo.editor
+  const visibleTploEditor = tploVisible && tplo.editor
     && tploSelectionVisible
     && (tplo.editor.kind === "tplo-create" || tplo.editor.kind === "tplo-update") ? tplo.editor : null
   const tploPreviewOwner = visibleTploEditor ? JSON.stringify([image.caseId, image.id, visibleTploEditor.id,
@@ -305,21 +323,30 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   const tploFragmentDrawing = visibleTploEditor?.fragmentComplete === false && !tploPlacement
   const tploCutRadius = tplo.originGeometry && landmarksDimensionsAvailable && tplo.plan?.document.calibration?.result
     ? tploRadiusMm(tploInPixels(tplo.originGeometry, { widthPx: image.widthPx!, heightPx: image.heightPx! }), tplo.plan.document.calibration.result.mm_per_pixel) : null
-  const tploCutDiameter = tploCutRadius !== null && Number.isFinite(tploCutRadius * 2) ? tploCutRadius * 2 : null
+  // Until it is cut, the object is a saw blade with its own panel and gestures.
+  const sawEditor = visibleTploEditor?.kind === "tplo-update" && visibleTploEditor.fragment === null && tplo.originGeometry ? visibleTploEditor : null
+  const sawArcDegrees = visibleTploEditor?.kind === "tplo-update" ? display.settings.sawArcDegrees?.[visibleTploEditor.id.toLowerCase()] ?? SAW_ARC_DEGREES : undefined
+  const sawInteraction = useRef<(() => void) | null>(null)
+  const setSawInteraction = useCallback((active: boolean) => {
+    if (active) { sawInteraction.current ??= history.suspendRecording(); return }
+    sawInteraction.current?.(); sawInteraction.current = null
+  }, [history])
+  useEffect(() => () => setSawInteraction(false), [setSawInteraction, sawEditor?.id])
   const dirtyTploId = visibleTploEditor && (tplo.hasChanges || tploGestureActive || rotationGestureDegrees !== null) ? visibleTploEditor.id : null
   const selectedSavedTplo = savedTplo.find(item => item.object.id.toLowerCase() === tplo.selectedId?.toLowerCase() && item.object.visible !== false)
   const currentTploGeometry = tploGestureActive ? tploGesture.geometry : tplo.originGeometry ?? selectedSavedTplo?.origin ?? null
   const currentRotationDegrees = rotationGestureDegrees ?? visibleTploEditor?.rotation_degrees ?? selectedSavedTplo?.object.rotation_degrees ?? 0
   const tploLocal = tploValuesPreview(currentTploGeometry, currentRotationDegrees,
     landmarksDimensionsAvailable ? { widthPx: image.widthPx!, heightPx: image.heightPx! } : null, tplo.plan?.document.calibration,
-    { issue: tplo.issue, unverified: tplo.planQuery.isError || tploRecoveryVisible || tplo.needsRebase })
-  const useTploLocal = Boolean(dirtyTploId)
+    { issue: tplo.issue, unverified: tplo.planQuery.isError || tplo.needsRebase })
+  const useTploLocal = Boolean(dirtyTploId || selectedSavedTplo && !confirmedObjects.has(selectedSavedTplo.object))
   const tploMeasure = useTploLocal ? tploLocal.measurement : selectedSavedTplo?.measurement
   const tploSimulationResult = useTploLocal ? tploLocal.simulation : selectedSavedTplo?.simulation
   const tploResultSource = tploMeasure?.status === "available" ? useTploLocal ? "preview" as const : "official" as const : "unavailable" as const
   const simulationReason = tploSimulationResult?.status === "unavailable" ? tploSimulationResult.reason : null
   const tploStatusText = tploResultSource === "preview" ? tTplo("simulation.preview") : tploResultSource === "official" ? tTplo("simulation.official") : tTplo("read.unavailable")
-  const tploSimulation: ViewerTploSimulation | null = tploVisible && tplo.ui.comparison === "simulated" && tploSimulationResult?.status === "available"
+  // The composition remains while another object is selected.
+  const tploSimulation: ViewerTploSimulation | null = !calibrationEditing && tplo.ui.comparison === "simulated" && tploSimulationResult?.status === "available"
     && currentTploGeometry?.fragment && tplo.selectedId && landmarksDimensionsAvailable ? {
       id: tplo.selectedId, source: useTploLocal ? "preview" : "official", matrix: tploSimulationResult.matrix,
       pointsPx: tploSimulationResult.pointsPx,
@@ -331,31 +358,25 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   const tploDialogOpen = Boolean(tploDeletion.request)
   const tploComparison = { value: tplo.ui.comparison, enabled: tplo.canSelect && !tploDialogOpen && !tploGestureActive && rotationGestureDegrees === null,
     canSimulate: tploSimulationResult?.status === "available", onChange: tplo.setComparison }
-  const parameterEditor = tploVisible && !tploRecoveryVisible && tplo.editor?.kind === "tplo-parameters-set" ? tplo.editor : null
+  const parameterEditor = tploVisible && tplo.editor?.kind === "tplo-parameters-set" ? tplo.editor : null
   const tploTarget: TploAdjustmentTarget = tplo.ui.activeVertex !== null ? { vertex: tplo.ui.activeVertex }
     : tplo.ui.activePoint ?? tplo.ui.area ?? "body"
   const tploPicking = {
     objects: savedTplo.filter(item => item.origin !== null && !item.ambiguous).map(({ object, origin }) => ({
       id: object.id, center: origin!.center, edge: origin!.edge, fragment: origin!.fragment, visible: object.visible, locked: object.locked,
-    })), selectedId: tplo.selectedId, enabled: tploVisible && tploDrawingAvailable && tplo.canSelect && !tplo.hasChanges && !tploRecovery.active && !tploDialogOpen,
+    })), selectedId: tplo.selectedId, enabled: tploVisible && tploDrawingAvailable && tplo.canSelect && !tplo.hasChanges && !tploDialogOpen,
     baseRevision: tplo.plan?.revision ?? 0, contextGeneration: tplo.contextGeneration,
-    onDeselect: () => { if (!tplo.hasChanges && !tploRecovery.active && !tploDialogOpen) tplo.select(null) },
-    onSelect: (id: string) => {
-      const editing = tplo.beginUpdate(id)
-      if (!(editing || tplo.select(id)) || !chooseMeasurement("tplo")) return
-      setTool(editing ? "mark" : "pan")
-    },
+    onDeselect: () => requestScene(null), onSelect: selectTplo,
   }
   useEffect(() => {
     const handoff = tploHandoff
     if (!handoff) return
-    const current = client.getQueryData<ImagePlan>(keys.imagePlan(image.caseId, image.id))
-    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
+    const current = workspacePlan(client, image.caseId, image.id)
     const sameQueries = tploHandoffQueries().every((query, index) => query === handoff.queries[index])
     if (handoff.client !== client || handoff.caseId !== image.caseId || handoff.imageId !== image.id || !tploVisible || tplo.deleting
       || !sameQueries || client.getQueryData(keys.imageTploDraft(image.caseId, image.id)) || !current || current.revision !== handoff.revision
       || (tplo.ui.selectedId?.toLowerCase() ?? null) !== ((handoff.selectionId ?? handoff.id)?.toLowerCase() ?? null)
-      || handoff.command && (receipt?.phase !== "saved" || JSON.stringify(receipt.edit) !== JSON.stringify(handoff.command) || !planCommandMatches(current, handoff.command))) {
+      || handoff.command && !tploCommandMatchesDocument(current.document, handoff.command)) {
       setTploHandoff(null); return
     }
     if (tplo.editor || !tplo.canOpen || tplo.planQuery.isFetching) return
@@ -369,13 +390,10 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     if (panelSection !== activeSection) onSectionChange(panelSection)
   }, [panelSection, activeSection, onSectionChange])
   const introductionConfirmed = useRef(false)
-  const introductionKey = keys.imageCalibrationIntroduction(image.caseId, image.id)
-  // Per-image guidance follows the organization's in-memory workspace session.
-  const { data: introductionSeen } = useQuery({ queryKey: introductionKey, queryFn: async () => false,
-    enabled: false, initialData: false, gcTime: Infinity })
   const mounted = useRef(true)
-  const operationPending = useRef(false)
+  const operationPending = useRef<{ context: typeof calibrationContext } | null>(null)
   const calibrationEntry = useRef(0)
+  const calibrationSession = useRef<{ context: typeof calibrationContext; entry: number; planQuery: object | undefined } | null>(null)
   const [calibrationInteraction, setCalibrationInteraction] = useState<{
     client: typeof client; caseId: string; imageId: string; active: boolean
   } | null>(null)
@@ -390,15 +408,39 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
       && current.imageId === image.id && current.active === active ? current : next)
   }, [client, image.caseId, image.id])
   const focusAfterDistanceCancel = useRef(false)
-  const distanceBeforeCalibration = useRef<{ id: string; caseId: string; imageId: string; client: typeof client } | null>(null)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const calibrationCallbackEntry = calibrationEntry.current
+  const calibrationCallbackQuery = client.getQueryCache().find({ queryKey: keys.imagePlan(image.caseId, image.id), exact: true })
+  function isCurrentCalibrationAction() {
+    return mounted.current && currentCalibrationContext.current === calibrationContext && calibrationCallbackEntry === calibrationEntry.current
+      && calibrationCallbackQuery === client.getQueryCache().find({ queryKey: keys.imagePlan(image.caseId, image.id), exact: true })
+  }
   const discardCalibration = useCallback(() => {
+    if (!mounted.current || currentCalibrationContext.current !== calibrationContext || calibrationCallbackEntry !== calibrationEntry.current
+      || calibrationCallbackQuery !== client.getQueryCache().find({ queryKey: keys.imagePlan(image.caseId, image.id), exact: true })) return false
     if (!discardCalibrationDraft()) return false
+    calibrationContext.measure.cancel()
+    calibrationSession.current = null
+    calibrationEntry.current++
+    setCalibrationHandoff(null)
+    setCalibrationFitRequest(null)
     setCalibrationRequested(false)
     setIntroductionRequested(false)
     setTool("pan")
     return true
-  }, [discardCalibrationDraft])
+  }, [discardCalibrationDraft, calibrationContext, calibrationCallbackEntry, calibrationCallbackQuery, client, image.caseId, image.id])
+  // As in the reference, leaving the calibration panel, the image or the page cancels it.
+  const previousCalibrationPanel = useRef({ context: calibrationContext, section: activeSection })
+  useLayoutEffect(() => {
+    const previous = previousCalibrationPanel.current
+    previousCalibrationPanel.current = { context: calibrationContext, section: activeSection }
+    if (previous.context === calibrationContext && previous.section === "calibration" && activeSection !== "calibration"
+      && (calibrationEditing || calibrationHandoff)) discardCalibration()
+  }, [calibrationContext, activeSection, calibrationEditing, calibrationHandoff, discardCalibration])
+  useEffect(() => () => {
+    const key = keys.imageCalibrationDraft(image.caseId, image.id)
+    if (client.getQueryData(key)) client.setQueryData(key, null)
+  }, [client, image.caseId, image.id])
   const discardChanges = useCallback(() => {
     if (isCalibrationSaveLocked(client, image.caseId, image.id)) return false
     if (!tplo.discard()) return false
@@ -406,27 +448,24 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     if (!circle.discard()) return false
     if (!angle.discard()) return false
     if (!distance.discard() || !discardCalibration()) return false
-    cancelDistanceAutosave()
+    if (hasWorkspaceChanges(client, image.caseId, image.id) && !planSaving.discard()) return false
     if (visual.hasUnsavedChanges() && !visual.discard()) return false
-    return !hasImagePlanDraft(client, image.caseId, image.id)
-  }, [client, image.caseId, image.id, tplo.discard, landmarks.discard, circle.discard, angle.discard, distance.discard, discardCalibration, cancelDistanceAutosave, visual])
+    return !hasUnsavedPlanChanges(client, image.caseId, image.id)
+  }, [client, image.caseId, image.id, tplo.discard, landmarks.discard, circle.discard, angle.discard, distance.discard, discardCalibration, planSaving, visual])
 
   useEffect(() => registerUnsavedChangesHandler({
     discardChanges,
     navigationScope: visual,
     canPrepareNavigation: () => {
-      const draft = client.getQueryData<DistanceEditor | null>(keys.imageDistanceDraft(image.caseId, image.id))
-      const angleDraft = client.getQueryData<AngleEditor | null>(keys.imageAngleDraft(image.caseId, image.id))
-      const circleDraft = client.getQueryData<CircleEditor | null>(keys.imageCircleDraft(image.caseId, image.id))
       const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
-      return Boolean((visual.hasUnsavedChanges() || draft?.autosave && !draft.autosave.paused && draft.kind !== "distance-delete" && !distance.deleting
-        || angleDraft?.autosave && !angleDraft.autosave.paused && angleDraft.kind !== "angle-delete" && !angle.deleting
-        || circleDraft?.autosave && !circleDraft.autosave.paused && circleDraft.kind !== "circle-delete" && !circle.deleting)
-        && (!receipt || ["idle", "saved", "saving"].includes(receipt.phase)))
+      return (visual.hasUnsavedChanges() || hasWorkspaceChanges(client, image.caseId, image.id))
+        && (!receipt || ["idle", "saved", "saving"].includes(receipt.phase) || imagePlanSaveOwner(receipt) === "workspace" && receipt.phase !== "conflict")
     },
-    prepareNavigation: async () => await distanceActions.flushBeforeNavigation() && await angleActions.flushBeforeNavigation()
-      && await circleActions.flushBeforeNavigation() && await landmarksActions.flushBeforeNavigation() && await visual.flush(),
-    hasUnsavedChanges: () => hasImagePlanDraft(client, image.caseId, image.id) || calibration.hasChanges || visual.hasUnsavedChanges(),
+    prepareNavigation: async () => {
+      visual.finishInteraction()
+      return await planSaving.flushBeforeLeavingImage() && !visual.hasUnsavedChanges()
+    },
+    hasUnsavedChanges: () => hasUnsavedPlanChanges(client, image.caseId, image.id) || visual.hasUnsavedChanges(),
     isNavigationBlocked: () => isCalibrationSaveLocked(client, image.caseId, image.id),
     onNavigationBlocked: () => {
       const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
@@ -439,119 +478,162 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
         description: section === "tools" ? measurementTranslations("navigationBlockedDescription") : t("remote.navigationBlockedDescription"),
       })
     },
-    getUnsavedChanges: () => [...(calibration.hasChanges ? [{ field: "calibration", label: t("title"),
-      previousValue: calibration.plan?.document.calibration ? t("savedScale") : "",
-      value: calibration.editor?.reference ? `${calibration.editor.reference} ${calibration.editor.unit}` : t("unsavedMarker") }] : []),
+    getUnsavedChanges: () => [
       ...(distance.hasChanges ? [{ field: "distance", label: tDistance("title"), previousValue: "",
         value: tDistance(distance.editor?.kind === "distance-delete" ? "deleteDraft" : "unsavedDraft") }] : []),
-      ...(angle.hasChanges || angleRecovery.active ? [{ field: "angle", label: tAngle("title"), previousValue: "",
+      ...(angle.hasChanges ? [{ field: "angle", label: tAngle("title"), previousValue: "",
         value: tAngle(angle.editor?.kind === "angle-delete" ? "deleteDraft" : "unsavedDraft") }] : []),
-      ...(circle.hasChanges || circleRecovery.active ? [{ field: "circle", label: tCircle("title"), previousValue: "",
+      ...(circle.hasChanges ? [{ field: "circle", label: tCircle("title"), previousValue: "",
         value: tCircle(circle.editor?.kind === "circle-delete" ? "deleteDraft" : "unsavedDraft") }] : []),
-      ...(landmarks.hasChanges || landmarksRecovery.active ? [{ field: "landmarks", label: tLandmarks("title"), previousValue: "",
+      ...(landmarks.hasChanges ? [{ field: "landmarks", label: tLandmarks("title"), previousValue: "",
         value: tLandmarks(landmarks.editor?.kind === "landmarks-clear" ? "deleteDraft" : "unsavedDraft") }] : []),
-      ...(tplo.hasChanges || tploRecovery.active ? [{ field: "tplo", label: tTplo("title"), previousValue: "",
+      ...(tplo.hasChanges ? [{ field: "tplo", label: tTplo("title"), previousValue: "",
         value: tTplo(tplo.editor?.kind === "tplo-delete" ? "deleteDraft" : "unsavedDraft") }] : []),
+      ...(hasWorkspaceChanges(client, image.caseId, image.id) ? [{ field: "plan", label: tPanel("tools"), previousValue: "", value: tViewer("planSaving.unsaved") }] : []),
       ...(visual.hasUnsavedChanges() ? [{ field: "viewer", label: tImage("visualChanges"), previousValue: "", value: tImage("visualUnsaved") }] : [])],
-  }), [discardChanges, calibration.hasChanges, calibration.plan, calibration.editor, distance.hasChanges, distance.editor, distance.identity, angle.identity, circle.identity,
-    angle.hasChanges, angle.editor, angleRecovery.active, circle.hasChanges, circle.editor, circleRecovery.active,
-    landmarks.hasChanges, landmarks.editor, landmarksRecovery.active, tplo.hasChanges, tplo.editor, tploRecovery.active, client, image.caseId, image.id, onSectionChange, registerUnsavedChangesHandler, t, tDistance, tAngle, tCircle, tLandmarks, tTplo, tImage, visual])
+  }), [discardChanges, distance.hasChanges, distance.editor, planSaving,
+    angle.hasChanges, angle.editor, circle.hasChanges, circle.editor,
+    landmarks.hasChanges, landmarks.editor, tplo.hasChanges, tplo.editor, client, image.caseId, image.id, onSectionChange, registerUnsavedChangesHandler, t, tPanel, tViewer, tDistance, tAngle, tCircle, tLandmarks, tTplo, tImage, visual])
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
-      if (!hasImagePlanDraft(client, image.caseId, image.id) && !isCalibrationSaveLocked(client, image.caseId, image.id) && !visual.hasUnsavedChanges()) return
+      if (!hasUnsavedPlanChanges(client, image.caseId, image.id) && !isCalibrationSaveLocked(client, image.caseId, image.id) && !visual.hasUnsavedChanges()) return
       event.preventDefault(); event.returnValue = ""
     }
     window.addEventListener("beforeunload", warn)
     return () => window.removeEventListener("beforeunload", warn)
   }, [client, image.caseId, image.id, visual])
-  const notifiedReadError = useRef<unknown>(null)
-  useEffect(() => {
-    const noticeId = `calibration-read-error:${image.caseId}:${image.id}`
-    if (calibration.planQuery.error && calibration.planQuery.error !== notifiedReadError.current) {
-      notifiedReadError.current = calibration.planQuery.error
-      const measurementRead = activeSection === "tools" || measurementIntent
-      const measurementTranslations = activeMeasurement === "tplo" ? tTplo : activeMeasurement === "landmarks" ? tLandmarks : activeMeasurement === "circle" ? tCircle : activeMeasurement === "angle" ? tAngle : tDistance
-      toast.error(measurementRead ? measurementTranslations("readErrorTitle") : t("remote.readErrorTitle"), {
-        id: noticeId,
-        description: measurementRead ? measurementTranslations("readErrorDescription") : t("remote.readErrorDescription"),
-      })
-    } else if (calibration.planQuery.isSuccess && !calibration.planQuery.isFetching && notifiedReadError.current) {
-      toast.dismiss(noticeId)
-      notifiedReadError.current = null
-    }
-  }, [calibration.planQuery.error, calibration.planQuery.isSuccess, calibration.planQuery.isFetching, image.caseId, image.id, activeSection, measurementIntent, activeMeasurement, t, tDistance, tAngle, tCircle, tLandmarks, tTplo])
+  const readFailed = calibration.planQuery.isError && !calibration.planQuery.isFetching
+  useEffect(() => { if (readFailed) onReadError() }, [readFailed])
 
   function chooseMeasurement(next: MeasurementChoice["tool"]) {
     if (scope.current.client !== client || scope.current.caseId !== image.caseId || scope.current.imageId !== image.id) return false
     if (tploDialogOpen) return false
-    if (next !== "tplo" && client.getQueryData(keys.imageTploDraft(image.caseId, image.id)) && !tplo.closeCleanEditor()) return false
+    if (next !== "tplo" && client.getQueryData(keys.imageTploDraft(image.caseId, image.id)) && !tplo.closeCleanEditor({ keepComposition: true })) return false
+    if (next !== "distance") setCrossingSelection(null)
     setMeasurementChoice({ tool: next, client, caseId: image.caseId, imageId: image.id })
     return true
   }
 
-  async function save(checkOnly = false) {
-    if (operationPending.current || introductionRequested) return
+  function clearSceneFocus() {
+    const closed = activeMeasurement === "tplo" ? tplo.closeCleanEditor({ keepComposition: true }) : activeMeasurement === "landmarks" ? landmarks.closeCleanEditor()
+      : activeMeasurement === "circle" ? circle.closeCleanEditor() : activeMeasurement === "angle" ? angle.closeCleanEditor() : distance.select(null)
+    if (!closed) return
+    setMeasurementChoice(null)
+    setCrossingSelection(null)
+    setTool("pan")
+  }
+  function applySceneRequest(request: SceneRequest) {
+    if (!request) clearSceneFocus()
+    else if ("open" in request) {
+      if (request.open === "calibration") void startCalibration()
+      else if (request.open === "tplo") enterTplo()
+      else if (request.open === "landmarks") enterLandmarks()
+      else if (request.open === "circle") openSavedCircles()
+      else if (request.open === "angle") openAngle()
+      else openDistance()
+    }
+    else if (request.family === "landmarks") openLandmarks()
+    else if (request.family === "tplo") selectTplo(request.id)
+    else if (request.family === "circle") selectCircle(request.id)
+    else if (request.family === "angle") selectAngle(request.id)
+    else if (request.family === "distance") selectDistance(request.id)
+    else {
+      const crossing = intersections.find(item => distancePairKey(item.firstId, item.secondId) === request.id)
+      if (crossing) selectDistanceCrossing(crossing.firstId, crossing.secondId)
+    }
+  }
+  function concludeSceneEdit(family: SceneFamily) {
+    return family === "tplo" ? tplo.submit() : family === "landmarks" ? landmarks.submit(undefined, true)
+      : family === "circle" ? circle.submit(undefined, true) : family === "angle" ? angle.submit() : Promise.resolve(distance.conclude())
+  }
+  async function reload() {
+    if (calibrationEditing && !discardCalibration()) return false
+    if (sceneExit.action === "conclude") await concludeSceneEdit(sceneExit.family)
+    const reloaded = await reloadWorkspace(client, { caseId: image.caseId, imageId: image.id }, { saving: planSaving, visual,
+      read: () => fetchImagePlan(image.caseId, image.id).then(plan => {
+        client.setQueryData<ImagePlan>(keys.imagePlan(image.caseId, image.id), current => current && current.revision > plan.revision ? current : plan)
+        return true
+      }, () => false) })
+    if (!mounted.current || currentCalibrationContext.current !== calibrationContext) return false
+    if (!reloaded) { toast.error(tViewer("reloadErrorTitle"), { description: tViewer("reloadError") }); return false }
+    setMeasurementChoice(null); setCrossingSelection(null); setSceneRequest(null)
+    setCalibrationHandoff(null); setTploHandoff(null); setLandmarksMethodRequest(null)
+    setTool("pan")
+    return true
+  }
+  /** Every change of focus enters here. It may conclude a finished edit locally, but never saves, discards or waits for the network. */
+  function requestScene(request: SceneRequest) {
+    if (sceneBusy) return
+    const resuming = request && "open" in request && sceneExit.action !== "free" && sceneExit.family === request.open
+    if (sceneExit.action === "free" || resuming) { applySceneRequest(request); return }
+    if (sceneExit.action === "hold") return
+    // The other families read the concluded plan on the next render.
+    void concludeSceneEdit(sceneExit.family).then(result => {
+      if (result?.phase === "saved" && mounted.current && currentCalibrationContext.current === calibrationContext) setSceneRequest({ context: calibrationContext, request })
+    })
+  }
+  useEffect(() => {
+    if (!sceneRequest) return
+    setSceneRequest(null)
+    if (sceneRequest.context === calibrationContext && !sceneBusy && sceneExit.action === "free") applySceneRequest(sceneRequest.request)
+  }, [sceneRequest])
+
+  function applyCalibration() {
+    if (!isCurrentCalibrationAction() || introductionRequested) return
     const interaction = calibrationInteractionRef.current
     if (interaction?.client === client && interaction.caseId === image.caseId && interaction.imageId === image.id && interaction.active) return
     const entry = calibrationEntry.current
-    const currentEntry = () => mounted.current && scope.current.client === client && scope.current.caseId === image.caseId
-      && scope.current.imageId === image.id && entry === calibrationEntry.current
-    const target = distanceBeforeCalibration.current
-    const targetId = target?.client === client && target.caseId === image.caseId && target.imageId === image.id ? target.id : null
-    const input = checkOnly ? calibration.receipt.draft : calibration.command()
-    if (!input) return
-    operationPending.current = true
-    let result
-    try { result = await calibration.save.mutateAsync({ input, checkOnly }) }
-    catch { if (currentEntry()) toast.error(t("saveErrorTitle"), { description: t("saveErrorDescription") }); return }
-    finally { operationPending.current = false }
+    const planQuery = client.getQueryCache().find({ queryKey: keys.imagePlan(image.caseId, image.id), exact: true })
+    const currentEntry = () => mounted.current && calibrationAvailable.current && currentCalibrationContext.current === calibrationContext
+      && scope.current.client === client && scope.current.caseId === image.caseId && scope.current.imageId === image.id && entry === calibrationEntry.current
+      && client.getQueryCache().find({ queryKey: keys.imagePlan(image.caseId, image.id), exact: true }) === planQuery
     if (!currentEntry()) return
-    if (result.phase === "saved") {
-      if (hasImagePlanDraft(client, image.caseId, image.id)) return
-      setCalibrationRequested(false)
-      setTool("pan")
-      const saved = client.getQueryData<ImagePlan>(keys.imagePlan(image.caseId, image.id))
-      const reference = result.draft?.calibration
-      if (entry === calibrationEntry.current && reference && saved?.document.calibration?.result
-        && calibrationMatches(saved.document.calibration, reference)) {
-        let pendingFit = true
-        setCalibrationFitRequest({ client, caseId: image.caseId, imageId: image.id, entry, consume: () => {
-          if (!pendingFit) return false
-          pendingFit = false
-          return true
-        } })
-        const createFirst = !saved.document.objects.some(object => object.type === "LINE")
-        setCalibrationHandoff({ id: calibrationDistanceLine(saved, targetId)?.id ?? null,
-          revision: saved.revision, createFirst, caseId: image.caseId, imageId: image.id, client })
-      }
-      toast.success(t("savedTitle"), { description: t("savedDescription") })
+    const session = calibrationSession.current
+    const request = session?.context === calibrationContext && session.entry === entry && session.planQuery === planQuery
+      ? calibrationContext.measure.awaitingScale(entry) : null
+    const revision = calibration.conclude() ? workspacePlan(client, image.caseId, image.id)?.revision : undefined
+    if (revision === undefined) { toast.error(t("saveErrorTitle"), { description: t("saveErrorDescription") }); return }
+    calibrationSession.current = null
+    setCalibrationRequested(false)
+    setTool("pan")
+    let pendingFit = true
+    const fitRequest: NonNullable<typeof calibrationFitRequest> = { context: calibrationContext, client, caseId: image.caseId, imageId: image.id, entry, applied: false, consume: () => {
+      if (!pendingFit || !currentEntry() || calibrationConflicted.current
+        || workspacePlan(client, image.caseId, image.id)?.revision !== revision) return false
+      pendingFit = false
+      return true
+    }, onApplied: () => {
+      if (currentEntry()) setCalibrationFitRequest(current => current === fitRequest ? { ...current, applied: true } : current)
+    } }
+    setCalibrationFitRequest(fitRequest)
+    if (request && calibrationContext.measure.confirm(request, revision)) {
+      setCalibrationHandoff({ context: calibrationContext, token: request, revision, planQuery })
     }
-    else if (result.phase === "conflict") toast.error(t("remote.conflictTitle"), { description: t("remote.conflictDescription") })
-    else if (result.phase === "uncertain") toast.error(t("remote.uncertainTitle"), { description: t("remote.uncertainDescription") })
-    else if (result.code === "CLINICAL_VALIDATION_INVALID") toast.error(t("remote.reviewBlockedTitle"), { description: t("remote.reviewBlockedDescription") })
-    else toast.error(t("saveErrorTitle"), { description: t("saveErrorDescription") })
+    toast.success(t("savedTitle"), { description: t("savedDescription") })
   }
   function selectSection(section: WorkspacePanelSection) {
+    if (!isCurrentCalibrationAction()) return
     if (tploDialogOpen) return
-    setCalibrationHandoff(null)
     focusAfterDistanceCancel.current = false
-    if (section === "tools" && !toolsAvailable) {
-      onSectionChange("calibration")
-      if (!calibrationEditing) void startCalibration()
-      else if (calibration.canEdit) setTool("mark")
-      return
-    }
+    const cancelling = section !== "calibration" && calibrationEditing
+    if (cancelling && !discardCalibration()) return
     if (section === activeSection) return
-    calibrationEntry.current += 1
-    if (introductionRequested) cancelIntroduction()
-    setIntroductionRequested(false)
+    if (!cancelling) {
+      calibrationContext.measure.cancel()
+      calibrationSession.current = null
+      setCalibrationHandoff(null)
+      setCalibrationFitRequest(null)
+      calibrationEntry.current += 1
+    }
     onSectionChange(section)
-    setTool((section === "calibration" && calibrationEditing) || (section === "tools" &&
-      (landmarks.editor && landmarks.editor.kind === "landmarks-set" || angle.editor && angle.editor.kind !== "angle-delete"
-        || distance.editor && distance.editor.kind !== "distance-delete")) ? "mark" : "pan")
   }
-  async function startCalibration() {
+  /** A tool chosen before the image has a scale opens as soon as it is calibrated. */
+  async function startCalibration(tool?: SceneFamily) {
+    if (!isCurrentCalibrationAction() || !calibrationAvailable.current) return
     if (tploDialogOpen || circleDeletion.request || landmarksDeletion.request) return
+    if (operationPending.current?.context === calibrationContext) return
+    if (calibrationSession.current?.context === calibrationContext && calibrationRequested
+      && calibrationSession.current.planQuery === calibrationCallbackQuery) return
     if (!tplo.closeCleanEditor()) {
       toast.info(tTplo("finishEditingTitle"), { description: tTplo("finishEditingDescription") })
       return
@@ -568,41 +650,61 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
       toast.info(tAngle("finishEditingTitle"), { description: tAngle("finishEditingDescription") })
       return
     }
-    let hasSavedCalibration = Boolean(calibration.plan?.document.calibration)
+    let plan = workspacePlan(client, image.caseId, image.id)
     if (calibration.planQuery.isError) {
-      if (operationPending.current || !calibration.canRetryRead) return
-      operationPending.current = true
+      if (!calibration.canRetryRead) return
+      const operation = { context: calibrationContext }
+      operationPending.current = operation
       const entry = ++calibrationEntry.current
       try {
         const recovered = await calibration.planQuery.refetch()
-        if (!mounted.current || entry !== calibrationEntry.current || scope.current.client !== client
+        if (!mounted.current || !calibrationAvailable.current || currentCalibrationContext.current !== calibrationContext || entry !== calibrationEntry.current || scope.current.client !== client
+          || calibrationCallbackQuery !== client.getQueryCache().find({ queryKey: keys.imagePlan(image.caseId, image.id), exact: true })
           || scope.current.caseId !== image.caseId || scope.current.imageId !== image.id || !recovered.isSuccess) return
-        hasSavedCalibration = Boolean(recovered.data.document.calibration)
-      } finally { operationPending.current = false }
+        plan = recovered.data
+      } finally { if (operationPending.current === operation) operationPending.current = null }
     } else if (!calibration.canEdit) return
-    const selectedId = distance.selectedId
     if (distance.editor && !distance.hasChanges && !distance.discard()) return
+    const sameSession = calibrationSession.current?.context === calibrationContext
+      && calibrationSession.current.entry === calibrationEntry.current
+      && calibrationSession.current.planQuery === client.getQueryCache().find({ queryKey: keys.imagePlan(image.caseId, image.id), exact: true })
+    if (!sameSession) {
+      calibrationContext.measure.cancel()
+      const entry = ++calibrationEntry.current
+      calibrationSession.current = { context: calibrationContext, entry,
+        planQuery: client.getQueryCache().find({ queryKey: keys.imagePlan(image.caseId, image.id), exact: true }) }
+    }
+    if (tool) calibrationContext.measure.request(calibrationEntry.current, tool)
+    if (activeSection !== "calibration") onSectionChange("calibration")
     setCalibrationHandoff(null)
-    distanceBeforeCalibration.current = selectedId ? { id: selectedId, caseId: image.caseId, imageId: image.id, client } : null
+    setCalibrationFitRequest(null)
     introductionConfirmed.current = false
+    setMeasurementChoice(null)
+    setCrossingSelection(null)
     setCalibrationRequested(true)
-    setIntroductionRequested(!calibration.hasChanges && (hasSavedCalibration || !introductionSeen))
+    setIntroductionRequested(!calibration.hasChanges)
+    if (!calibration.hasChanges) {
+      const line = placeDistanceInView(readDistancePlacement(), lastDistanceInProject(plan?.document.objects ?? []))
+      calibration.startLine(line.status === "ready" ? line.geometry : null)
+    }
     setTool("mark")
+  }
+  function openTool(tool: SceneFamily) {
+    // A saved osteotomy can still be read without a scale. A new blade cannot be sized without one.
+    const readable = tool === "tplo" && toolsAvailable && savedTplo.some(item => item.object.visible !== false)
+    if (needsScale && !readable) void startCalibration(tool)
+    else requestScene({ open: tool })
   }
   const recalibrating = Boolean(calibration.plan?.document.calibration)
   const introductionOpen = introductionRequested && activeSection === "calibration" && calibration.canEdit
-    && (recalibrating || !introductionSeen)
   function confirmIntroduction() {
-    if (!introductionOpen) return
-    if (!recalibrating) {
-      calibration.initializeMarker()
-      client.setQueryData(introductionKey, true)
-    }
+    if (!introductionOpen || !isCurrentCalibrationAction()) return
     introductionConfirmed.current = true
     setIntroductionRequested(false)
     setTool("mark")
   }
   function cancelIntroduction() {
+    if (!isCurrentCalibrationAction()) return
     introductionConfirmed.current = false
     discardCalibration()
   }
@@ -629,7 +731,7 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   }
   function restoreTploAfterDeletion(id: string, revision: number, removed: boolean, command?: TploGeometryConfirmation["command"]) {
     if (!mounted.current || scope.current.client !== client || scope.current.caseId !== image.caseId || scope.current.imageId !== image.id) return
-    const plan = client.getQueryData<ImagePlan>(keys.imagePlan(image.caseId, image.id))
+    const plan = workspacePlan(client, image.caseId, image.id)
     const nextId = removed ? plan?.document.objects.find(object => object.type === "TPLO" && object.visible !== false && object.id.toLowerCase() !== id.toLowerCase())?.id ?? null : id
     setTploHandoff({ client, caseId: image.caseId, imageId: image.id, id: nextId, selectionId: id, revision, comparison: "original", queries: tploHandoffQueries(), command })
     setTool("pan")
@@ -642,11 +744,18 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     setTool(opened === "create" || opened === "edit" ? "mark" : "pan")
     focusViewerViewport()
   }
-  function cancelTploGeometry(recovery = false) {
-    const source = recovery ? tplo.recovery.command : visibleTploEditor
+  function selectTplo(id: string) {
+    // Returning to the same osteotomy keeps the view that was already on screen.
+    const comparison = tplo.ui.selectedId?.toLowerCase() === id.toLowerCase() ? tplo.ui.comparison : "original"
+    const editing = Boolean(tplo.plan && tplo.reopenSaved(id, tplo.plan.revision, comparison))
+    if (!(editing || tplo.select(id, comparison)) || !chooseMeasurement("tplo")) return
+    setTool(editing ? "mark" : "pan")
+  }
+  function cancelTploGeometry() {
+    const source = visibleTploEditor
     if (!source || source.kind !== "tplo-create" && source.kind !== "tplo-update") return
-    const revision = client.getQueryData<ImagePlan>(keys.imagePlan(image.caseId, image.id))?.revision
-    if (!(recovery ? tplo.recovery.discard() : tplo.discard())) return
+    const revision = workspacePlan(client, image.caseId, image.id)?.revision
+    if (!tplo.discard()) return
     setTool("pan")
     if (source.kind === "tplo-update" && revision !== undefined) setTploHandoff({ client, caseId: image.caseId, imageId: image.id,
       id: source.id, revision, comparison: "original", queries: tploHandoffQueries() })
@@ -655,7 +764,6 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
 
   function cancelLandmarksPlacement(): boolean {
     if (!landmarks.discard()) return false
-    landmarksActions.cancelAutosave()
     setLandmarksTarget("body")
     setTool("pan")
     focusViewerViewport()
@@ -667,7 +775,6 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     const editing = intent !== "view" && landmarks.canOpen
     if (!(editing ? landmarks.open({ newOnly: intent === "create" }) : landmarks.selectSaved()) || !chooseMeasurement("landmarks")) return false
     setLandmarksTarget("body")
-    setDistanceRequested(false)
     setTool(editing ? "mark" : "pan")
     if (intent !== "create") focusViewerViewport()
     return true
@@ -693,13 +800,11 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     }
   }
   function onLandmarksSaved(command: SaveLandmarksInput) {
-    const saved = client.getQueryData<ImagePlan>(keys.imagePlan(image.caseId, image.id))
+    const saved = workspacePlan(client, image.caseId, image.id)
     if (!saved || saved.imageId.toLowerCase() !== image.id.toLowerCase() || hasImagePlanDraft(client, image.caseId, image.id)
       || !chooseMeasurement("landmarks")) return
     setLandmarksTarget("body")
-    setDistanceRequested(false)
     setTool("pan")
-    onSectionChange("tools")
     if (command.kind === "landmarks-clear") {
       requestAnimationFrame(() => {
         if (!mounted.current || scope.current.client !== client || scope.current.caseId !== image.caseId || scope.current.imageId !== image.id) return
@@ -711,60 +816,82 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   useEffect(() => {
     const handoff = calibrationHandoff
     if (!handoff) return
-    if (handoff.client !== client || handoff.caseId !== image.caseId || handoff.imageId !== image.id || distance.deleting) {
+    const currentQuery = client.getQueryCache().find({ queryKey: keys.imagePlan(image.caseId, image.id), exact: true })
+    const valid = handoff.context === calibrationContext && currentCalibrationContext.current === calibrationContext
+      && handoff.token.entry === calibrationEntry.current && handoff.planQuery === currentQuery
+      && calibrationContext.measure.isConfirmed(handoff.token, handoff.revision)
+    if (!valid || distance.deleting || caseLocked) {
+      handoff.context.measure.cancel()
       setCalibrationHandoff(null)
       return
     }
-    // Wait for both observers to settle before opening Tools. Its availability
-    // guard can send the user back to Calibration while the writer is unlocking.
-    if (calibrationEditing || calibration.save.isPending || distance.planQuery.isFetching || !distance.plan) return
-    if (distance.plan.revision !== handoff.revision || hasImagePlanDraft(client, image.caseId, image.id)) {
+    // A scale ACK and a fit ACK are separate. Read bounds only after both,
+    // with a settled observer and the exact plan revision that was confirmed.
+    if (calibrationEditing || distance.planQuery.isFetching || !distance.plan) return
+    if (distance.plan.revision !== handoff.revision || hasImagePlanDraft(client, image.caseId, image.id)
+      || !hasConfirmedImageScale(distance.plan, image.id)) {
+      calibrationContext.measure.cancel()
       setCalibrationHandoff(null)
       return
     }
-    if (!toolsAvailable || !distance.canSelect) return
-
-    let editingDistance = false
-    if (handoff.createFirst && !distance.planQuery.isError) {
-      if (distance.plan.document.objects.length >= 500) {
-        toast.info(t("remote.distanceLimitTitle"), { description: t("remote.distanceLimitDescription") })
-      } else {
-        if (!distance.canCreate || !distance.beginCreate(index => tDistance("defaultName", { index }), handoff.revision)) return
-        editingDistance = true
-      }
-    } else if (handoff.id && distance.select(handoff.id)) {
-      display.setSegmentMeasure(handoff.id, "length")
-      editingDistance = distance.canEdit && distance.beginUpdate(handoff.id)
+    if (!calibrationFitRequest?.applied || calibrationFitRequest.entry !== handoff.token.entry
+      || calibrationFitRequest.client !== client || calibrationFitRequest.caseId !== image.caseId || calibrationFitRequest.imageId !== image.id) return
+    if (!toolsAvailable) return
+    const { tool: chosen } = handoff.token
+    if (chosen !== "distance") {
+      const ready = chosen === "angle" ? angle.canEdit : chosen === "circle" ? circle.canSelect : chosen === "landmarks" ? landmarks.canOpen : tplo.canOpen && Boolean(readDistancePlacement())
+      if (!ready || !calibrationContext.measure.consume(handoff.token, handoff.revision)) return
+      setCalibrationHandoff(null)
+      onSectionChange("tools")
+      applySceneRequest({ open: chosen })
+      return
+    }
+    if (!distance.canSelect) return
+    if (distance.plan.document.objects.length >= 500) {
+      calibrationContext.measure.consume(handoff.token, handoff.revision)
+      setCalibrationHandoff(null)
+      toast.info(t("remote.distanceLimitTitle"), { description: t("remote.distanceLimitDescription") })
+      return
+    }
+    if (!distance.canCreate) return
+    if (!readDistancePlacement()) return
+    // Consume before mutation, preventing duplicate effects/ACKs from allocating
+    // another object after the scale and fit were both acknowledged.
+    if (!calibrationContext.measure.consume(handoff.token, handoff.revision)) return
+    const result = distanceActions.requestCreate(index => tDistance("defaultName", { index }), handoff.revision)
+    if (result.status === "unavailable" || result.status === "blocked") {
+      // The operation has ended without creating. No intent is silently retained
+      // to reappear after a later context, gesture or camera movement.
+      setCalibrationHandoff(null)
+      return
     }
     setCalibrationHandoff(null)
-    if (!chooseMeasurement("distance")) return
-    setDistanceRequested(true)
+    if (!reportDistancePlacement(result) || !chooseMeasurement("distance")) return
     setDistanceTarget("body")
-    setTool(editingDistance ? "mark" : "pan")
+    setTool("mark")
     onSectionChange("tools")
-    if (editingDistance) focusViewerViewport()
-  }, [calibrationHandoff, calibrationEditing, calibration.save.isPending, toolsAvailable, distance, client, image.caseId, image.id, onSectionChange, t, tDistance])
-  function openDistance(measure: SegmentMeasure = "length") {
-    if (!circle.closeCleanEditor()) return
-    if (!distance.canSelect) return
-    if (!angle.closeCleanEditor()) {
-      toast.info(tAngle("finishEditingTitle"), { description: tAngle("finishEditingDescription") })
-      return
+    focusViewerViewport()
+  }, [calibrationHandoff, calibrationContext, calibrationFitRequest, calibrationEditing, toolsAvailable, distance, angle, circle, landmarks, tplo, caseLocked, client, image.caseId, image.id, onSectionChange, t, tDistance])
+  function reportDistancePlacement(result: DistanceCreationResult | DistanceRepositionResult, reposition = false): boolean {
+    if (result.status === "integration-required") {
+      toast.info(tDistance("placement.externalTitle"), { description: tDistance(reposition ? "placement.externalRepositionDescription" : "placement.externalDescription") })
     }
-    const saved = client.getQueryData<ImagePlan>(keys.imagePlan(image.caseId, image.id))
-    if (measure === "length" && distance.editor?.kind === "distance-create") {
+    return result.status === "created" || result.status === "placed"
+  }
+  function openDistance() {
+    if (!distance.canSelect || !closeOtherCleanMeasurementEditor(client, image.caseId, image.id, "distance")) return
+    const saved = workspacePlan(client, image.caseId, image.id)
+    if (distance.editor?.kind === "distance-create") {
       if (!chooseMeasurement("distance")) return
-      setDistanceRequested(true)
       setTool("mark")
       focusViewerViewport()
       return
     }
     const target = saved && calibrationDistanceLine(saved, distance.selectedId)
     if (!target) {
-      if (measure !== "length" || distance.editor || !chooseMeasurement("distance")) return
+      if (distance.editor || !chooseMeasurement("distance")) return
       const started = Boolean(saved && !saved.document.objects.some(object => object.type === "LINE")
-        && distance.beginCreate(index => tDistance("defaultName", { index }), saved.revision))
-      setDistanceRequested(true)
+        && reportDistancePlacement(distanceActions.requestCreate(index => tDistance("defaultName", { index }), saved.revision)))
       setDistanceTarget("body")
       setTool(started ? "mark" : "pan")
       focusViewerViewport()
@@ -777,34 +904,20 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
       } else if (!distance.select(target.id)) return
     }
     if (!chooseMeasurement("distance")) return
-    display.setSegmentMeasure(target.id, measure)
-    setDistanceRequested(true)
     setDistanceTarget("body")
     setTool("mark")
     focusViewerViewport()
   }
   function placeDistance() {
-    if (!distance.placeLine()) return
-    distanceActions.queueAutosave("pointer")
+    if (!distance.editor || !reportDistancePlacement(distance.placeLine(distance.editor.id), true)) return
+    distanceActions.conclude()
     setTool("mark")
     focusViewerViewport()
   }
   function newDistance() {
     if (deleteRequest || angleDeletion.request || circleDeletion.request || landmarksDeletion.request) return
-    if (distance.editor?.kind === "distance-create" && distance.editor.untouched) {
-      if (!distance.acceptGuideForNewDistance()) return
-      const id = distance.editor.id, entry = calibrationEntry.current
-      distanceActions.queueAutosave("pointer", revision => {
-        if (mounted.current && entry === calibrationEntry.current && scope.current.client === client
-          && scope.current.caseId === image.caseId && scope.current.imageId === image.id) {
-          setNextDistanceAfterGuide({ id, revision, entry, client })
-        }
-      })
-      return
-    }
-    if (!distance.beginCreate(index => tDistance("defaultName", { index })) || !chooseMeasurement("distance")) return
-    distanceActions.queueAutosave("pointer")
-    setDistanceRequested(true)
+    if (!reportDistancePlacement(distanceActions.requestCreate(index => tDistance("defaultName", { index }))) || !chooseMeasurement("distance")) return
+    setCrossingSelection(null)
     setDistanceTarget("body")
     setTool("mark")
     focusViewerViewport()
@@ -817,8 +930,7 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   }
   function cancelDistance() {
     if (!distance.discard()) return false
-    cancelDistanceAutosave()
-    setDistanceRequested(distance.editor?.kind === "distance-create")
+    if (distance.editor?.kind !== "distance-create") setMeasurementChoice(null)
     focusAfterDistanceCancel.current = true
     setTool("pan")
     setDistanceTarget("body")
@@ -841,8 +953,6 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     const retained = client.getQueryData<DistanceEditor | null>(keys.imageDistanceDraft(image.caseId, image.id))
     setTool(!deleted && retained?.kind === "distance-update" && retained.id === id ? "mark" : "pan")
     setDistanceTarget("body")
-    setDistanceRequested(deleted)
-    onSectionChange("tools")
     requestAnimationFrame(() => {
       if (!mounted.current || scope.current.client !== client || scope.current.caseId !== image.caseId || scope.current.imageId !== image.id) return
       const rowSelector = deleted ? '[data-distance-row][aria-pressed="true"]' : `[data-distance-row="${id}"]`
@@ -852,34 +962,29 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
       focusTarget?.focus({ preventScroll: true })
     })
   }
-  function selectDistance(id: string | null) {
-    if (!circle.closeCleanEditor()) return
-    if (!angle.closeCleanEditor()) return
+  function selectDistance(id: string) {
+    if (!closeOtherCleanMeasurementEditor(client, image.caseId, image.id, "distance")) return
     if (!distance.select(id)) return
     if (!chooseMeasurement("distance")) return
-    if (!id) setDistanceRequested(false)
+    setCrossingSelection(null)
     setDistanceTarget("body")
     setTool("pan")
   }
   function selectAngle(id: string) {
     if (!angle.select(id) || !chooseMeasurement("angle")) return
-    setDistanceRequested(false)
     setAngleTarget("body")
     setTool("pan")
   }
   function selectCircle(id: string) {
     if (!circle.select(id) || !chooseMeasurement("circle")) return
     const editable = circle.beginUpdate(id)
-    setDistanceRequested(false)
     setCircleTarget("body")
     setTool(editable ? "mark" : "pan")
   }
   function onAngleSaved(id: string) {
     if (hasImagePlanDraft(client, image.caseId, image.id) || !chooseMeasurement("angle")) return
-    setDistanceRequested(false)
     setAngleTarget("body")
     setTool("pan")
-    onSectionChange("tools")
     requestAnimationFrame(() => {
       if (mounted.current && scope.current.client === client && scope.current.caseId === image.caseId && scope.current.imageId === image.id) {
         (document.querySelector<HTMLButtonElement>(`[data-angle-row="${id}"]:not(:disabled)`)
@@ -899,14 +1004,12 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   function openAngle() {
     const result = angle.open(index => tAngle("defaultName", { index }))
     if (!result || !chooseMeasurement("angle")) return
-    setDistanceRequested(false)
     setAngleTarget("body")
     setTool(result === "select" ? "pan" : "mark")
     focusViewerViewport()
   }
   function newAngle() {
     if (!angle.beginNew(index => tAngle("defaultName", { index })) || !chooseMeasurement("angle")) return
-    setDistanceRequested(false)
     setAngleTarget("body")
     setTool("mark")
     focusViewerViewport()
@@ -915,14 +1018,13 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     const editor = angle.editor
     if (!editor || editor.kind !== "angle-create" || editor.placement.step === "complete"
       || !angle.placeCentered(editor.id, editor.placement.step)) return
-    angleActions.queueAutosave()
+    angleActions.conclude()
     setAngleTarget("body")
     setTool("mark")
     focusViewerViewport()
   }
   function cancelAngle() {
     if (!angle.discard()) return
-    angleActions.cancelAutosave()
     setAngleTarget("body")
     setTool("pan")
     focusViewerViewport()
@@ -930,11 +1032,10 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   function openSavedCircles() {
     // Preserve standalone objects and unfinished drafts from the earlier flow.
     // This entry must never create another independent circle.
-    const saved = client.getQueryData<ImagePlan>(keys.imagePlan(image.caseId, image.id))
+    const saved = workspacePlan(client, image.caseId, image.id)
     if (!circle.editor && !saved?.document.objects.some(object => object.type === "CIRCLE" && object.visible !== false)) return
     const result = circle.open(index => tCircle("defaultName", { index }))
     if (!result || !chooseMeasurement("circle")) return
-    setDistanceRequested(false)
     setCircleTarget("body")
     setTool(result === "select" ? "pan" : "mark")
     focusViewerViewport()
@@ -943,7 +1044,7 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     const editor = circle.editor
     if (!editor || editor.kind !== "circle-create" || editor.placement.step === "complete"
       || !circle.placeCentered(editor.id, editor.placement.step)) return
-    circleActions.queueAutosave()
+    circleActions.conclude()
     setCircleTarget("body")
     setTool("mark")
     focusViewerViewport()
@@ -961,7 +1062,6 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   }
   function cancelCircle(): boolean {
     if (!circle.discard()) return false
-    circleActions.cancelAutosave()
     setCircleTarget("body")
     setTool("pan")
     restoreCircleFocus(client.getQueryData<string | null>(keys.imageCircleSelection(image.caseId, image.id)) ?? null)
@@ -969,10 +1069,8 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   }
   function onCircleSaved(id: string) {
     if (hasImagePlanDraft(client, image.caseId, image.id) || !chooseMeasurement("circle")) return
-    setDistanceRequested(false)
     setCircleTarget("body")
     setTool("pan")
-    onSectionChange("tools")
     restoreCircleFocus(client.getQueryData<string | null>(keys.imageCircleSelection(image.caseId, image.id)) ?? id)
   }
   function editCircle(): boolean {
@@ -996,15 +1094,18 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     : selectedDistance?.label?.trim() || (selectedIndex >= 0 ? tDistance("defaultName", { index: selectedIndex + 1 }) : tDistance("title"))
   const segmentValueId = distanceEditor?.id ?? selectedDistance?.id
   const segmentMeasure = segmentMeasureFor(segmentValueId ?? "", display.settings.segmentMeasures)
+  const lineAngleLocked = Boolean(segmentValueId && display.settings.lockedLineAngles?.includes(segmentValueId.toLowerCase()))
+  const canChangeLineAngle = Boolean(segmentValueId && !selectedDistance?.locked) && !distance.deleting && !caseLocked
+    && !distance.issue && !distance.planQuery.isError
   const canChangeSegmentMeasure = Boolean(segmentValueId) && !distance.locked && !distance.deleting
     && !distance.planQuery.isError && !caseLocked
   const angleActive = activeMeasurement === "angle"
   const circleActive = activeMeasurement === "circle"
-  const landmarksVisible = panelSection === "tools" && toolsAvailable && activeMeasurement === "landmarks"
-  const visibleLandmarksEditor = landmarksVisible && !landmarksRecovery.active && landmarks.editor?.kind === "landmarks-set" ? landmarks.editor : null
+  const landmarksVisible = toolsAvailable && activeMeasurement === "landmarks"
+  const visibleLandmarksEditor = landmarksVisible && landmarks.editor?.kind === "landmarks-set" ? landmarks.editor : null
   const landmarksPlacement = visibleLandmarksEditor && !landmarks.geometry
     ? { landmarks: visibleLandmarksEditor.landmarks, activePoint: visibleLandmarksEditor.activePoint } : null
-  const canEditLandmarks = landmarks.canAdjust && !landmarks.needsRebase && landmarksDimensionsAvailable && !landmarksRecovery.active
+  const canEditLandmarks = landmarks.canAdjust && !landmarks.needsRebase && landmarksDimensionsAvailable
   const canPlaceLandmarks = Boolean(landmarksPlacement) && canEditLandmarks
   const canAdjustLandmarks = Boolean(visibleLandmarksEditor && landmarks.geometry) && canEditLandmarks
   const landmarksPreviewOwner = visibleLandmarksEditor && !landmarksPlacement ? JSON.stringify([image.caseId, image.id,
@@ -1015,7 +1116,8 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
       : current?.owner === landmarksPreviewOwner && current.client === client ? null : current)
   }, [landmarksPreviewOwner, client])
   const landmarksGestureGeometry = landmarksGesture?.owner === landmarksPreviewOwner && landmarksGesture.client === client ? landmarksGesture.geometry : null
-  const landmarksPreviewGeometry = visibleLandmarksEditor && !landmarksPlacement && (landmarks.hasChanges || landmarksGestureGeometry)
+  const landmarksPreviewGeometry = visibleLandmarksEditor && !landmarksPlacement && (landmarks.hasChanges || landmarksGestureGeometry
+    || landmarks.plan?.document.tplo_landmarks !== calibration.planQuery.data?.document.tplo_landmarks)
     ? landmarksGestureGeometry ?? landmarks.geometry : null
   const landmarksPreview: LandmarksPreview | null = landmarksPreviewGeometry ? { geometry: landmarksPreviewGeometry,
     values: canAdjustLandmarks && !landmarksReadUnverified ? landmarksValuesPreview(landmarksPreviewGeometry,
@@ -1029,12 +1131,11 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     : landmarksActionEditor ? landmarksActionEditor.landmarks[landmarksActionEditor.activePoint]
       ?? LANDMARK_POINT_NAMES.map(name => landmarksActionEditor.landmarks[name]).filter(point => Boolean(point)).at(-1) ?? null : null
   const showLandmarksActions = landmarksVisible && !landmarksDeletion.request && Boolean(landmarksActionEditor)
-    && (!landmarksActionEditor?.autosave || landmarksActionEditor.autosave.paused || landmarks.needsRebase || landmarksRecovery.active)
-    && (!landmarksPlacement || landmarks.needsRebase || landmarks.planQuery.isError || landmarksRecovery.active)
-    && (landmarks.hasChanges || landmarks.needsRebase || landmarks.planQuery.isError || landmarksRecovery.active)
-  const canPresentLandmarks = Boolean(savedLandmarks || landmarks.geometry) && !landmarks.deleting && !caseLocked && !landmarksRecovery.active
+    && (!landmarksPlacement || landmarks.needsRebase || landmarks.planQuery.isError)
+    && (landmarks.hasChanges || landmarks.needsRebase || landmarks.planQuery.isError)
+  const canPresentLandmarks = Boolean(savedLandmarks || landmarks.geometry) && !landmarks.deleting && !caseLocked
   const landmarksMethod = visibleLandmarksEditor?.landmarks.method ?? savedLandmarks?.landmarks.method
-  const circleVisible = panelSection === "tools" && toolsAvailable && circleActive
+  const circleVisible = toolsAvailable && circleActive
   const visibleCircleEditor = circleVisible && circle.editor && circle.editor.kind !== "circle-delete" ? circle.editor : null
   const circleCreating = visibleCircleEditor?.kind === "circle-create"
   const circlePlacing = Boolean(circle.placement && circle.placement.step !== "complete")
@@ -1059,17 +1160,17 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   const circlePreviewGeometry = visibleCircleEditor && (circle.hasChanges || circleGestureGeometry) ? circleGestureGeometry ?? circle.geometry : null
   const previewCircleValues = circlePreviewGeometry && circle.plan?.imageId === image.id && circle.plan.revision === visibleCircleEditor?.baseRevision
     && preview.ready && !circle.deleting && !caseLocked && !circle.issue && !circle.planQuery.isError
-    && hasConfirmedImageScale(circle.plan, image.id) && hasUniquePlanObjectIds(circle.plan.document) && !circle.needsRebase && circle.receipt.phase !== "conflict"
+    && hasConfirmedImageScale(circle.plan, image.id) && hasUniquePlanObjectIds(circle.plan.document) && !circle.needsRebase
     ? circleValuesPreview(circlePreviewGeometry, { widthPx: image.widthPx ?? 0, heightPx: image.heightPx ?? 0 }, circle.plan.document.calibration) : null
   const circlePreview: CirclePreview | null = visibleCircleEditor && circlePreviewGeometry
     ? { id: visibleCircleEditor.id, geometry: circlePreviewGeometry, values: previewCircleValues } : null
   const circleActionGeometry = circleGestureGeometry ?? circle.geometry
   const circleActionAnchor = circleActionGeometry ? circleActionGeometry[circleTarget === "body" ? "center" : "edge"] : null
-  const showCircleActions = Boolean(visibleCircleEditor && !circlePlacing && (circle.needsRebase || circle.planQuery.isError || circleRecovery.active
-    || circle.hasChanges && (!visibleCircleEditor.autosave || visibleCircleEditor.autosave.paused)))
-  const angleVisible = panelSection === "tools" && toolsAvailable && angleActive
-  const distanceActive = activeMeasurement === "distance" && (distanceRequested || Boolean(distance.editor || distance.selectedId))
-  const distanceVisible = panelSection === "tools" && toolsAvailable && distanceActive
+  const showCircleActions = Boolean(visibleCircleEditor && !circlePlacing && (circle.needsRebase || circle.planQuery.isError
+    || circle.hasChanges))
+  const angleVisible = toolsAvailable && angleActive
+  const distanceActive = activeMeasurement === "distance"
+  const distanceVisible = toolsAvailable && distanceActive
   // Keep an editable saved selection ready for direct dragging after selecting,
   // saving or discarding. A clean editor performs no write and has no changes.
   // An explicit Pan choice remains intact while that editor is already open.
@@ -1093,7 +1194,7 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   const angleValueId = visibleAngleEditor?.id ?? selectedAngle?.id
   const angleValueVisible = !display.settings.hiddenAngleValues?.some(id => id.toLowerCase() === angleValueId?.toLowerCase())
   const angleName = visibleAngleEditor?.kind === "angle-create" ? visibleAngleEditor.label || tAngle("title") : selectedAngle?.label?.trim() || tAngle("title")
-  const canStartNewAngle = angle.canEdit && !angle.hasChanges && !angleRecovery.active && Boolean(angle.plan && angle.plan.document.objects.length < 500)
+  const canStartNewAngle = angle.canEdit && !angle.hasChanges && Boolean(angle.plan && angle.plan.document.objects.length < 500)
   const anglePreviewOwner = visibleAngleEditor ? JSON.stringify([image.caseId, image.id,
     visibleAngleEditor.id, visibleAngleEditor.sessionId ?? visibleAngleEditor.baseRevision, angle.contextGeneration, angle.geometry]) : null
   const onAngleGeometryPreview = useCallback((geometry: AngleGeometry | null) => {
@@ -1104,20 +1205,20 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   const anglePreviewGeometry = visibleAngleEditor && (angle.hasChanges || angleGestureGeometry) ? angleGestureGeometry ?? angle.geometry : null
   const previewDegrees = anglePreviewGeometry && angle.plan?.imageId === image.id && angle.plan.revision === visibleAngleEditor?.baseRevision
     && preview.ready && !angle.deleting && !caseLocked && !angle.issue && !angle.planQuery.isError
-    && hasConfirmedImageScale(angle.plan, image.id) && !angle.needsRebase && angle.receipt.phase !== "conflict"
+    && hasConfirmedImageScale(angle.plan, image.id) && !angle.needsRebase
     ? angleDegreesPreview(anglePreviewGeometry) : null
   const anglePreview: AnglePreview | null = visibleAngleEditor && anglePreviewGeometry
     ? { id: visibleAngleEditor.id, geometry: anglePreviewGeometry, degrees: previewDegrees } : null
   const angleActionGeometry = angleGestureGeometry ?? angle.geometry
   const angleActionAnchor = angleActionGeometry ? angleActionGeometry[angleTarget === "body" ? "vertex" : angleTarget] : null
-  const showAngleActions = Boolean(visibleAngleEditor && !anglePlacing && (angle.needsRebase || angle.planQuery.isError || angleRecovery.active
-    || angle.hasChanges && (!visibleAngleEditor.autosave || visibleAngleEditor.autosave.paused)))
+  const showAngleActions = Boolean(visibleAngleEditor && !anglePlacing && (angle.needsRebase || angle.planQuery.isError
+    || angle.hasChanges))
   const anglePicking = { angles: angles.map(item => item.angle), selectedId: angle.selectedId,
-    onDeselect: () => { if (angle.canSelect && !angle.hasChanges && !angleRecovery.active) angle.select(null) },
-    enabled: angleVisible && angle.canSelect && !angle.hasChanges && !angleRecovery.active, onSelect: selectAngle }
+    onDeselect: () => requestScene(null),
+    enabled: angleVisible && angle.canSelect && !angle.hasChanges, onSelect: selectAngle }
   const circlePicking = { circles: circles.map(item => item.circle), selectedId: circle.selectedId,
-    onDeselect: () => { if (circle.canSelect && !circle.hasChanges && !circleRecovery.active) circle.select(null) },
-    enabled: circleVisible && circleDrawingAvailable && circle.canSelect && !circle.hasChanges && !circleRecovery.active, onSelect: selectCircle }
+    onDeselect: () => requestScene(null),
+    enabled: circleVisible && circleDrawingAvailable && circle.canSelect && !circle.hasChanges, onSelect: selectCircle }
   const distancePreviewOwner = visibleDistanceEditor ? JSON.stringify([image.caseId, image.id,
     visibleDistanceEditor.id, visibleDistanceEditor.geometry]) : null
   const onDistanceGeometryPreview = useCallback((geometry: DistanceGeometry | null) => {
@@ -1131,21 +1232,21 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   const previewGeometry = visibleDistanceEditor && (distanceGeometryChanged || gestureGeometry)
     ? gestureGeometry ?? visibleDistanceEditor.geometry : null
   const previewLength = previewGeometry && distance.plan?.imageId === image.id && distance.plan.revision === visibleDistanceEditor?.baseRevision
-    && !distance.issue && !distance.planQuery.isError && distance.receipt.phase !== "conflict" && image.widthPx && image.heightPx
+    && !distance.issue && !distance.planQuery.isError && image.widthPx && image.heightPx
     ? distanceLengthPreview(previewGeometry, { widthPx: image.widthPx, heightPx: image.heightPx }, distance.plan.document.calibration, measurementGeometry) : null
   const distancePreview: DistancePreview | null = visibleDistanceEditor && previewGeometry && previewLength !== null
     ? { id: visibleDistanceEditor.id, geometry: previewGeometry, lengthMm: previewLength } : null
-  const showDistanceIntersections = distanceVisible && segmentMeasure === "length" && !distance.issue && !distance.planQuery.isError
+  const showDistanceIntersections = !distance.issue && !distance.planQuery.isError
   const quadrantDraftId = visibleDistanceEditor?.id, quadrantDraft = visibleDistanceEditor?.selectedQuads
   const distanceQuadrants = useMemo(() => lineQuadrants(distances.map(item => item.line),
     quadrantDraftId ? { id: quadrantDraftId, selectedQuads: quadrantDraft } : null), [distances, quadrantDraftId, quadrantDraft])
   function changeDistanceQuadrant(firstId: string, secondId: string, quadrant: DistanceQuadrant) {
-    if (distance.changeQuadrant(firstId, secondId, quadrant)) distanceActions.queueAutosave("pointer")
+    if (distance.changeQuadrant(firstId, secondId, quadrant)) distanceActions.conclude()
   }
   const savedIntersections = useMemo(() => showDistanceIntersections && measurementGeometry && image.widthPx && image.heightPx
     ? measurementGeometry.intersections(distances.map(item => item.line), { widthPx: image.widthPx, heightPx: image.heightPx }, distanceQuadrants) : [],
   [showDistanceIntersections, measurementGeometry, distances, image.widthPx, image.heightPx, distanceQuadrants])
-  const activeDistanceId = visibleDistanceEditor?.id ?? distance.selectedId
+  const activeDistanceId = visibleDistanceEditor?.id ?? (distanceVisible ? distance.selectedId : null)
   const activeIntersections = showDistanceIntersections && measurementGeometry && distancePreview && image.widthPx && image.heightPx
     ? measurementGeometry.intersections(distances.map(item => item.line), { widthPx: image.widthPx, heightPx: image.heightPx },
       distanceQuadrants, { id: distancePreview.id, ...distancePreview.geometry }) : []
@@ -1159,49 +1260,68 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     return selected.length ? [...selected, ...other] : other
   }, [activeDistanceId, replacingActive, savedIntersections])
   const intersections = activeIntersections.length ? [...activeIntersections, ...orderedSavedIntersections] : orderedSavedIntersections
+  const selectedCrossing = distanceVisible && crossingSelection?.context === calibrationContext
+    ? intersections.find(item => distancePairKey(item.firstId, item.secondId) === crossingSelection.id) : undefined
+  const selectedCrossingId = selectedCrossing ? distancePairKey(selectedCrossing.firstId, selectedCrossing.secondId) : null
+  const selectedCrossingNumbers = selectedCrossing ? [selectedCrossing.firstId, selectedCrossing.secondId]
+    .map(id => distances.findIndex(item => item.line.id === id) + 1).sort((a, b) => a - b) : []
+  useEffect(() => {
+    if (crossingSelection && !selectedCrossingId) setCrossingSelection(null)
+  }, [crossingSelection, selectedCrossingId])
+  function closeDistanceCrossing() {
+    setCrossingSelection(null)
+    focusViewerViewport()
+  }
+  function selectDistanceCrossing(firstId: string, secondId: string) {
+    if (deleteRequest || angleDeletion.request || circleDeletion.request || landmarksDeletion.request
+      || distance.editor?.kind === "distance-create" || distance.editor?.kind === "distance-delete"
+      || !intersections.some(item => distancePairKey(item.firstId, item.secondId) === distancePairKey(firstId, secondId))) return
+    if (!closeOtherCleanMeasurementEditor(client, image.caseId, image.id, "distance")) return
+    const pair = [firstId, secondId]
+    const ownerId = pair.includes(distance.selectedId ?? "") ? distance.selectedId! : firstId
+    if (distance.selectedId !== ownerId && !distance.select(ownerId)) return
+    if (!chooseMeasurement("distance")) return
+    const editablePair = pair.every(id => distances.some(item => item.line.id === id && !item.line.locked))
+    if (editablePair && distance.editor?.id !== ownerId) distance.beginUpdate(ownerId)
+    setCrossingSelection({ context: calibrationContext, id: distancePairKey(firstId, secondId) })
+    setDistanceTarget("body")
+    setTool("mark")
+    focusViewerViewport()
+  }
+  const canChangeSelectedQuadrant = Boolean(selectedCrossing && distance.canAdjust
+    && [selectedCrossing.firstId, selectedCrossing.secondId].every(id => distances.some(item => item.line.id === id && !item.line.locked)))
   const actionGeometry = gestureGeometry ?? visibleDistanceEditor?.geometry
   const actionAnchor = actionGeometry ? distanceTarget === "body"
     ? visibleDistanceEditor?.kind === "distance-create" && distances.length ? actionGeometry.start
       : { x: (actionGeometry.start.x + actionGeometry.end.x) / 2, y: (actionGeometry.start.y + actionGeometry.end.y) / 2 }
     : actionGeometry[distanceTarget] : null
-  const showDistanceActions = distanceEditing && !distance.save.isPending && (distance.needsRebase || distance.planQuery.isError
-    || distance.hasChanges && (!visibleDistanceEditor?.autosave || visibleDistanceEditor.autosave.paused)
-    || ["uncertain", "error", "conflict"].includes(distance.receipt.phase))
+  const showDistanceActions = distanceEditing && (distance.needsRebase || distance.planQuery.isError || distance.hasChanges)
   const deleteDraft = distance.editor?.kind === "distance-delete" ? distance.editor : null
-  useEffect(() => {
-    if (deleteDraft) {
-      if (activeSection !== "tools") onSectionChange("tools")
-    }
-  }, [deleteDraft?.id, activeSection, onSectionChange])
   const scopedDeleteRequest = requestedDistanceDeletion?.client === client && requestedDistanceDeletion.caseId === image.caseId
     && requestedDistanceDeletion.imageId === image.id ? requestedDistanceDeletion : null
   const deleteRequest: DistanceDeletionRequest | null = deleteDraft ? { id: deleteDraft.id, baseRevision: deleteDraft.baseRevision,
     name: distances.find(item => item.line.id === deleteDraft.id)?.line.label?.trim()
       || (scopedDeleteRequest?.id === deleteDraft.id ? scopedDeleteRequest.name : null) || tDistance("title"),
     caseId: image.caseId, imageId: image.id, client } : scopedDeleteRequest
-  const deletePhase = deleteDraft ? distance.receipt.phase : "idle"
-  const deleteConflict = Boolean(deleteRequest && (distance.needsRebase || deletePhase === "conflict"
+  const sceneBusy = !toolsAvailable || calibrationEditing || Boolean(tploDialogOpen || landmarksMethodDialog || deleteRequest
+    || angleDeletion.request || circleDeletion.request || landmarksDeletion.request)
+  const sceneExit = sceneFocusExit([
+    { family: "tplo", changed: tplo.hasChanges, complete: tplo.canSave && (tplo.editor?.kind === "tplo-create" || tplo.editor?.kind === "tplo-update") },
+    { family: "landmarks", changed: landmarks.hasChanges, complete: landmarks.canSave && landmarks.editor?.kind === "landmarks-set" },
+    { family: "circle", changed: circle.hasChanges, complete: circle.canSave && circle.editor?.kind !== "circle-delete" },
+    { family: "angle", changed: angle.hasChanges, complete: angle.canSave && angle.editor?.kind !== "angle-delete" },
+    { family: "distance", changed: distance.hasChanges, complete: distance.canSave && distance.editor?.kind !== "distance-delete" },
+  ])
+  const concludesOnExit = sceneExit.action === "conclude"
+  const startsCalibration = needsScale && calibration.canEdit
+  const selection = sceneSelection(toolsAvailable ? activeMeasurement : null, { distance: distance.selectedId, angle: angle.selectedId,
+    circle: circle.selectedId, tplo: tplo.selectedId }, Boolean(savedLandmarks || landmarks.editor), selectedCrossingId)
+  const sceneAccess = { distance: distance.canSelect, angle: angle.canSelect, circle: circle.canSelect, landmarks: landmarks.canSelect, tplo: tplo.canSelect }
+  const scenePicking = { selection, tplos: tploDrawingAvailable ? tploPicking.objects : undefined,
+    canSelect: (target: SceneTarget) => !sceneBusy && !(editedFamily === target.family && isSceneTarget(selection, target)) && (concludesOnExit || sceneExit.action === "free" && sceneAccess[target.family]),
+    onSelect: requestScene, onDeselect: () => requestScene(null) }
+  const deleteConflict = Boolean(deleteRequest && (distance.needsRebase
     || distance.plan && distance.plan.revision !== deleteRequest.baseRevision))
-  const deletePending = distance.save.isPending || deletePhase === "saving" || deletePhase === "checking"
-  useEffect(() => {
-    if (!nextDistanceAfterGuide) return
-    const next = nextDistanceAfterGuide
-    if (next.client !== client || next.entry !== calibrationEntry.current || activeSection !== "tools"
-      || activeMeasurement !== "distance" || distance.deleting) {
-      setNextDistanceAfterGuide(null)
-      return
-    }
-    if (distance.save.isPending || distance.planQuery.isFetching || distanceActions.pointerActive || !distance.plan) return
-    if (distance.plan.revision !== next.revision || hasImagePlanDraft(client, image.caseId, image.id) || distance.planQuery.isError
-      || !distances.some(({ line }) => line.id === next.id)) {
-      setNextDistanceAfterGuide(null)
-      return
-    }
-    if (!distance.canCreate || deleteRequest || angleDeletion.request || circleDeletion.request || landmarksDeletion.request) return
-    setNextDistanceAfterGuide(null)
-    newDistance()
-  }, [nextDistanceAfterGuide, client, image.caseId, image.id, activeSection, activeMeasurement, distance, distances, deleteRequest,
-    angleDeletion.request, circleDeletion.request, landmarksDeletion.request, distanceActions.pointerActive])
   function canDeleteDistance(id: string) {
     const line = distances.find(item => item.line.id === id)?.line
     return Boolean(line && !line.locked && distance.canEdit && !distance.locked && !distance.planQuery.isFetching && !distance.hasChanges && !distanceDeletionPending.current
@@ -1209,7 +1329,7 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   }
   function requestDistanceDeletion(id: string) {
     if (!canDeleteDistance(id) || !distance.plan) return
-    const latest = client.getQueryData<ImagePlan>(keys.imagePlan(image.caseId, image.id))
+    const latest = workspacePlan(client, image.caseId, image.id)
     if (latest?.revision !== distance.plan.revision) return
     setRequestedDistanceDeletion({ id, baseRevision: distance.plan.revision,
       name: distances.find(item => item.line.id === id)?.line.label?.trim() || tDistance("title"),
@@ -1229,52 +1349,52 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     const request = deleteRequest
     if (!request || distanceDeletionPending.current || !mounted.current || distance.deleting
       || scope.current.client !== request.client || scope.current.caseId !== request.caseId || scope.current.imageId !== request.imageId) return
-    if (deletePhase !== "uncertain") {
-      if (distance.planQuery.isError) { await distance.refreshRead(); return }
-      const latest = client.getQueryData<ImagePlan>(keys.imagePlan(image.caseId, image.id))
-      if (!latest || client.getQueryState(keys.imagePlan(image.caseId, image.id))?.fetchStatus === "fetching") return
-      if (latest.revision > request.baseRevision && !latest.document.objects.some(object => object.id.toLowerCase() === request.id.toLowerCase())) {
-        if (!distance.discard()) return
-        setRequestedDistanceDeletion(null)
-        onDistanceSaved(request.id, true)
-        toast.info(tDistance("alreadyRemovedTitle"), { description: tDistance("alreadyRemovedDescription") })
-        return
-      }
-      if (deleteConflict || latest.revision !== request.baseRevision) {
-        if (cancelDistance()) setRequestedDistanceDeletion(null)
-        return
-      }
-      if (!deleteDraft && !distance.beginDelete(request.id, request.baseRevision)) return
+    if (distance.planQuery.isError) { await distance.refreshRead(); return }
+    const latest = workspacePlan(client, image.caseId, image.id)
+    if (!latest || client.getQueryState(keys.imagePlan(image.caseId, image.id))?.fetchStatus === "fetching") return
+    if (latest.revision > request.baseRevision && !latest.document.objects.some(object => object.id.toLowerCase() === request.id.toLowerCase())) {
+      if (!distance.discard()) return
+      setRequestedDistanceDeletion(null)
+      onDistanceSaved(request.id, true)
+      toast.info(tDistance("alreadyRemovedTitle"), { description: tDistance("alreadyRemovedDescription") })
+      return
     }
-    setDistanceRequested(true)
+    if (deleteConflict || latest.revision !== request.baseRevision) {
+      if (cancelDistance()) setRequestedDistanceDeletion(null)
+      return
+    }
+    if (!deleteDraft && !distance.beginDelete(request.id, request.baseRevision)) return
     distanceDeletionPending.current = true
     try {
-      const result = await (deletePhase === "uncertain" ? distanceActions.check() : distanceActions.save())
+      const result = distanceActions.save()
       if (mounted.current && scope.current.client === request.client && scope.current.caseId === request.caseId && scope.current.imageId === request.imageId
         && result?.phase === "saved") setRequestedDistanceDeletion(null)
     } finally { distanceDeletionPending.current = false }
   }
   const picking = { lines: distances.map(item => item.line), selectedId: distance.selectedId,
-    onDeselect: () => { if (distance.canSelect && !distance.hasChanges) selectDistance(null) },
-    enabled: distanceVisible && distance.canSelect && !distance.hasChanges, onSelect: (id: string) => selectDistance(id) }
+    onDeselect: () => requestScene(null),
+    enabled: distanceVisible && distance.canSelect && !distance.hasChanges, onSelect: selectDistance }
   function nudgeDistance(event: KeyboardEvent<HTMLButtonElement>, target: DistanceAdjustmentTarget) {
     if (!distanceEditor || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
     event.preventDefault()
-    if (distance.nudge(target, event, display.settings.mirrored, distanceEditor.id)) distanceActions.queueAutosave("keyboard")
+    if (lineAngleLocked && !measurementGeometry?.projectLineEndpoint) return
+    if (distance.nudge(target, event, display.settings.mirrored, distanceEditor.id, lineAngleLocked
+      ? (marker, endpoint, point) => measurementGeometry?.projectLineEndpoint?.(marker, endpoint, point,
+        { widthPx: image.widthPx!, heightPx: image.heightPx! }) ?? null : undefined)) distanceActions.conclude()
   }
   function nudgeAngle(event: KeyboardEvent<HTMLButtonElement>, target: AngleAdjustmentTarget) {
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
     event.preventDefault()
     const id = visibleAngleEditor?.id ?? selectedAngle?.id
     if (!id || (!visibleAngleEditor && !angle.beginUpdate(id))) return
-    if (angle.nudge(target, event, display.settings.mirrored, id)) { angleActions.queueAutosave(); setAngleTarget(target); setTool("mark") }
+    if (angle.nudge(target, event, display.settings.mirrored, id)) { angleActions.conclude(); setAngleTarget(target); setTool("mark") }
   }
   function nudgeCircle(event: KeyboardEvent<HTMLButtonElement>, target: CircleAdjustmentTarget) {
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
     event.preventDefault()
     const id = visibleCircleEditor?.id ?? selectedCircle?.id
     if (!id || (!visibleCircleEditor && !circle.beginUpdate(id))) return
-    if (circle.nudge(target, event, display.settings.mirrored, id)) { circleActions.queueAutosave(); setCircleTarget(target); setTool("mark") }
+    if (circle.nudge(target, event, display.settings.mirrored, id)) { circleActions.conclude(); setCircleTarget(target); setTool("mark") }
   }
   function selectLandmarksAdjustmentTarget(target: LandmarksAdjustmentTarget) {
     const point = LANDMARK_POINT_NAMES.find(name => name === target)
@@ -1286,25 +1406,23 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   function nudgeLandmarks(event: KeyboardEvent<HTMLButtonElement>, target: LandmarksAdjustmentTarget) {
     if (!canAdjustLandmarks || event.ctrlKey || event.metaKey || event.altKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
     event.preventDefault()
-    if (landmarks.nudge(target, event, display.settings.mirrored)) { landmarksActions.queueAutosave(); setLandmarksTarget(target); setTool("mark") }
+    if (landmarks.nudge(target, event, display.settings.mirrored)) { landmarksActions.conclude(); setLandmarksTarget(target); setTool("mark") }
   }
   function setAngleDegrees(degrees: number) {
     const id = visibleAngleEditor?.id ?? selectedAngle?.id
     if (!id || (!visibleAngleEditor && !angle.beginUpdate(id)) || !angle.setDegrees(degrees, id)) return false
-    angleActions.queueAutosave()
+    angleActions.conclude()
     setAngleTarget("end")
     setTool("mark")
     focusViewerViewport()
     return true
   }
   const circleValues = <CaseImageCircleValues circles={circles} selectedId={circle.selectedId} creating={circleCreating} preview={circlePreview} measures={display.settings.circleMeasures}
-    selectionDisabled={!circle.canSelect || circle.hasChanges || circleRecovery.active} onSelect={selectCircle} />
+    selectionDisabled={!circle.canSelect || circle.hasChanges} onSelect={selectCircle} />
   const angleValues = <CaseImageAngleValues angles={angles} selectedId={angle.selectedId} preview={anglePreview} placing={Boolean(angle.placement && angle.placement.step !== "complete")}
-    selectionDisabled={!angle.canSelect || angle.hasChanges || angleRecovery.active} onSelect={selectAngle} />
+    selectionDisabled={!angle.canSelect || angle.hasChanges} onSelect={selectAngle} />
   const editing = activeSection === "calibration" && calibrationEditing && calibration.canEdit
-  const conflict = calibration.receipt.phase === "conflict" || calibration.needsRebase
-  const discardLabel = t(conflict ? "remote.loadSaved" : "reset")
-  const imageActionLabel = calibrationEditing ? discardLabel : tImage("reset")
+  const toolsDisabled = !measurementIntent && !distance.recoveringSaved && (calibration.planQuery.isPending || (calibration.planQuery.isFetching && !calibration.measurementEligible))
   const landmarksProtocol = <CaseImageLandmarksProtocol data={clinicalProtocol.data} error={clinicalProtocol.isError}
     loading={clinicalProtocol.isFetching} canRetry={!clinicalProtocol.isFetching && !landmarks.deleting && !caseLocked}
     onRetry={() => { if (!clinicalProtocol.isFetching && !landmarks.deleting && !caseLocked) void clinicalProtocol.refetch() }} />
@@ -1314,40 +1432,33 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
   return <>
     <CaseWorkspacePanel activeSection={panelSection} calibrationAvailable={(preview.ready || measurementIntent) && !caseLocked && !calibration.deleting}
       calibrationEditing={calibrationEditing && !calibration.planQuery.isError}
-      toolsDisabled={!measurementIntent && !distance.recoveringSaved && (calibration.planQuery.isPending || (calibration.planQuery.isFetching && !calibration.measurementEligible))}
-      toolsContent={toolsAvailable ? <CaseImageToolsPanel
-        tploActive={tploVisible} tploEntry={{ disabled: !tplo.canOpen || tploDialogOpen || Boolean(angleDeletion.request || circleDeletion.request || landmarksDeletion.request || deleteRequest), onOpen: () => enterTplo() }}
+      toolsDisabled={toolsDisabled}
+      toolsContent={toolsListed ? <CaseImageToolsPanel
+        tploActive={tploVisible} tploEntry={{ disabled: !(tplo.canOpen || concludesOnExit || startsCalibration) || tploDialogOpen || Boolean(angleDeletion.request || circleDeletion.request || landmarksDeletion.request || deleteRequest), onOpen: () => openTool("tplo") }}
         readError={!angleActive && !circleActive && distance.planQuery.isError && !distanceEditor} canRetryRead={distance.canRetryRead} onRetryRead={refreshDistanceRead} loading={distance.loadingSaved}
-        distanceActive={distanceActive && segmentMeasure === "length"} angleActive={angleActive}
-        landmarksActive={activeMeasurement === "landmarks"} landmarksEntry={{ disabled: !(landmarks.canOpen || landmarks.canSelect && Boolean(savedLandmarks))
-          || tploDialogOpen || Boolean(landmarksDeletion.request || angleDeletion.request || circleDeletion.request), onOpen: enterLandmarks }}
-        circleActive={circleActive || distanceActive && segmentMeasure !== "length"}
-        angleEntry={{ disabled: tploDialogOpen || !angle.canEdit || angleRecovery.active || Boolean(angleDeletion.request || circleDeletion.request || landmarksDeletion.request), onOpen: openAngle }}
-        circleEntry={{ disabled: circle.hasChanges || circleRecovery.active || angle.hasChanges || angleRecovery.active
-          || tploDialogOpen || !distance.canSelect || !distances.length || Boolean(circleDeletion.request || angleDeletion.request || landmarksDeletion.request),
-          onOpen: () => openDistance(segmentMeasure === "length" ? "diameter" : segmentMeasure) }}
-        savedCircleEntry={circles.length ? { disabled: tploDialogOpen || !circle.canSelect || circleRecovery.active || Boolean(circleDeletion.request || angleDeletion.request || landmarksDeletion.request), onOpen: openSavedCircles } : undefined}
-        openDisabled={tploDialogOpen || circle.hasChanges || circleRecovery.active || angle.hasChanges || angleRecovery.active || !distance.canSelect || Boolean(landmarksDeletion.request)} onOpen={() => openDistance()} /> : null}
+        distanceActive={distanceActive} angleActive={angleActive}
+        landmarksActive={activeMeasurement === "landmarks"} landmarksEntry={{ disabled: !(landmarks.canOpen || landmarks.canSelect && Boolean(savedLandmarks) || concludesOnExit || startsCalibration)
+          || tploDialogOpen || Boolean(landmarksDeletion.request || angleDeletion.request || circleDeletion.request), onOpen: () => openTool("landmarks") }}
+        angleEntry={{ disabled: tploDialogOpen || !(angle.canEdit || concludesOnExit || startsCalibration) || Boolean(angleDeletion.request || circleDeletion.request || landmarksDeletion.request), onOpen: () => openTool("angle") }}
+        savedCircleEntry={circles.length ? { active: circleActive, disabled: tploDialogOpen || !(circle.canSelect || concludesOnExit || startsCalibration) || Boolean(circleDeletion.request || angleDeletion.request || landmarksDeletion.request), onOpen: () => openTool("circle") } : undefined}
+        openDisabled={tploDialogOpen || sceneExit.action === "hold" && sceneExit.family !== "distance" || !(distance.canSelect || startsCalibration) || Boolean(landmarksDeletion.request)} onOpen={() => openTool("distance")} /> : null}
       calibrationUnavailableReason={tImage("unavailable")}
-      calibrationActions={<button aria-label={imageActionLabel}
-        className="motion-interactive flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-token-md)] text-content-secondary outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
-        disabled={calibration.deleting || (calibrationEditing && calibration.locked)}
-        onClick={calibrationEditing ? discardCalibration : display.reset} title={imageActionLabel} type="button">
-        <RotateCcw aria-hidden="true" className="size-4" strokeWidth={1.5} />
-      </button>}
       caseContext={caseContext} imageList={imageList} imageActions={imageActions} onSectionChange={selectSection}>
-    {calibrationEditing && !calibration.planQuery.isError ? <CaseImageCalibrationPanel calibration={calibration} interactionBlocked={introductionOpen || calibrationInteracting} onSave={() => void save()} onCheck={() => void save(true)} onPlace={() => {
+    {calibrationEditing && !calibration.planQuery.isError ? <CaseImageCalibrationPanel calibration={calibration} display={display} interactionBlocked={introductionOpen || calibrationInteracting} onSave={applyCalibration} onPlace={() => {
         calibration.placeMarker(); setTool("mark")
         requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-calibration-viewport]")?.focus({ preventScroll: true }))
-      }} onCancel={discardCalibration} /> : <CaseImageOptionsPanel calibration={calibration} display={display} onCalibrate={() => void startCalibration()} />}
+      }} onCancel={discardCalibration} /> : <CaseImageOptionsPanel calibration={calibration} display={display} onCalibrate={() => { if (concludesOnExit) requestScene({ open: "calibration" }); else void startCalibration() }} />}
     </CaseWorkspacePanel>
-    <CasePreviewPanel viewerState={visual} planReset={planReset} history={history} cameraStore={cameraStore} image={image} preview={preview} display={display.settings} interactionContext={client} simulation={tploSimulation}
-      calibrationFitRequest={calibrationFitRequest?.client === client && calibrationFitRequest.caseId === image.caseId
+    <CasePreviewPanel viewerState={visual} planSaving={planSaving} onReload={reload} history={history} cameraStore={cameraStore} image={image} preview={preview} display={display.settings} interactionContext={client} simulation={tploSimulation}
+      panelMenu={<ViewerButton label={tPanel("menu")} active={panelSection === "tools" || panelSection === "calibration"}
+        disabled={!(preview.ready || measurementIntent) || caseLocked || calibration.deleting}
+        onClick={() => selectSection(lastMenuSection.current === "tools" && !toolsDisabled ? "tools" : "calibration")}>
+        <Menu aria-hidden="true" strokeWidth={1.5} />
+      </ViewerButton>}
+      onDistancePlacementReady={onDistancePlacementReady}
+      calibrationFitRequest={calibrationFitRequest?.context === calibrationContext && calibrationFitRequest.client === client && calibrationFitRequest.caseId === image.caseId
         && calibrationFitRequest.imageId === image.id && calibrationFitRequest.entry === calibrationEntry.current ? calibrationFitRequest : undefined}
-      editorControls={panelSection === "tools" && tploRecoveryVisible && !tploDeletion.committed ? <CaseImageTploRecovery recovery={tploRecovery}
-        onCheck={tploRecovery.command?.kind === "tplo-create" || tploRecovery.command?.kind === "tplo-update" ? () => void tploGeometryActions.check() : undefined}
-        onDiscard={tploRecovery.command?.kind === "tplo-create" || tploRecovery.command?.kind === "tplo-update" ? () => cancelTploGeometry(true) : undefined} />
-        : parameterEditor ? <CaseImageTploParameters fields={parameterEditor.parameterFields ?? tploParameterFields(tplo.plan?.document.tplo, parameterEditor.parameters)}
+      editorControls={parameterEditor ? <CaseImageTploParameters fields={parameterEditor.parameterFields ?? tploParameterFields(tplo.plan?.document.tplo, parameterEditor.parameters)}
           canEdit={tplo.canEdit} canSave={tplo.canSave} canCancel={!tplo.locked && !tplo.deleting} stale={tplo.needsRebase}
           readFailure={tplo.planQuery.isError ? { canRetry: tplo.canRetryRead, onRetry: () => { void tplo.refreshRead() } } : undefined}
           onChange={tplo.changeParameterFields} onSave={() => void tploParameterActions.save()} onCancel={() => { if (tplo.discard()) { setTool("pan"); focusViewerViewport() } }} />
@@ -1359,10 +1470,16 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
           onUndo={() => { if (tplo.undoFragmentPoint(visibleTploEditor.id)) focusViewerViewport() }}
           onCancel={() => { if (tplo.cancelFragment(visibleTploEditor.id)) focusViewerViewport() }}
           readFailure={tplo.planQuery.isError ? { canRetry: tplo.canRetryRead, onRetry: () => { void tplo.refreshRead() } } : undefined} />
+        : sawEditor ? <CaseImageSawControls key={`${image.id}:${sawEditor.id}`} name={selectedSavedTplo?.object.label?.trim() || tTplo("title")}
+          radiusMm={tploCutRadius} canEdit={tplo.canEdit && !tploDialogOpen} stale={tplo.needsRebase} deletion={tploDeleteButton}
+          readFailure={tplo.planQuery.isError ? { canRetry: tplo.canRetryRead, onRetry: () => { void tplo.refreshRead() } } : undefined}
+          onInteraction={setSawInteraction} onRadiusChange={value => tplo.setCutRadius(value, sawEditor.id)}
+          onCut={() => { if (tplo.beginFragment(sawEditor.id)) { setTool("mark"); focusViewerViewport() } }}
+          newAction={{ enabled: tplo.canCreate && !tploDialogOpen, onCreate: () => enterTplo(true) }} />
         : visibleTploEditor ? <CaseImageTploCutControls key={JSON.stringify([image.caseId, image.id, visibleTploEditor.id,
-          visibleTploEditor.baseRevision, tplo.contextGeneration, tplo.originGeometry, tploCutDiameter])} placement={tploPlacement} target={tploTarget}
+          visibleTploEditor.baseRevision, tplo.contextGeneration, tplo.originGeometry, tploCutRadius])} placement={tploPlacement} target={tploTarget}
           canEdit={tplo.canEdit && !tploDialogOpen && !tploGestureActive} canCancel={!tplo.locked && !tplo.deleting && !tploDialogOpen} marking={tool === "mark"}
-          diameterMm={tploCutDiameter} fragmentMissing={visibleTploEditor.fragment === null}
+          radiusMm={tploCutRadius} fragmentMissing={visibleTploEditor.fragment === null}
           name={visibleTploEditor.kind === "tplo-create" ? visibleTploEditor.label?.trim() || tTplo("read.title") : selectedSavedTplo?.object.label?.trim() || tTplo("read.title")}
           headerAction={tploDeleteButton}
           values={!tploPlacement ? <CaseImageTploValues measurement={tploMeasure} source={tploResultSource} /> : undefined}
@@ -1371,11 +1488,11 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
           })}</p> : undefined}
           footerAction={!tploPlacement && !tplo.hasChanges ? tploNewAction : undefined}
           showCancel={Boolean(tploPlacement)}
-          previewDiameterMm={tploGestureActive && tploLocal.measurement.status === "available" ? tploLocal.measurement.radiusMm * 2 : undefined}
+          previewRadiusMm={tploGestureActive && tploLocal.measurement.status === "available" ? tploLocal.measurement.radiusMm : undefined}
           stale={tplo.needsRebase} fragmentDrawing={tploFragmentDrawing}
           onMark={() => { if (tplo.canEdit) { setTool("mark"); focusViewerViewport() } }}
           onTargetChange={target => { if (tplo.canEdit && tplo.selectTarget(target)) { setTool("mark"); focusViewerViewport() } }}
-          onDiameterChange={value => tplo.setCutDiameter(value, visibleTploEditor.id)}
+          onRadiusChange={value => tplo.setCutRadius(value, visibleTploEditor.id)}
           onCancel={() => cancelTploGeometry()}
           readFailure={tplo.planQuery.isError ? { canRetry: tplo.canRetryRead, onRetry: () => { void tplo.refreshRead() } } : undefined}>
           {!tploPlacement ? <CaseImageTploFragmentControls points={visibleTploEditor.fragment?.points ?? null}
@@ -1401,11 +1518,11 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
           {tploNewAction}
         </CaseImageTploSaved>
         : landmarksVisible ? <section aria-label={tLandmarks("title")} className="flex max-h-full flex-col items-start gap-2">
-        {clinicalProtocol.isError && !landmarksDeletion.request && !landmarksRecovery.active ?
+        {clinicalProtocol.isError && !landmarksDeletion.request ?
           <div className="w-56 max-w-full rounded-[var(--radius-token-md)] bg-[var(--color-obsidian)]">{landmarksProtocol}</div> : null}
-        {!landmarksDeletion.request && (landmarks.needsRebase || landmarks.planQuery.isError || landmarks.receipt.phase === "error") ?
+        {!landmarksDeletion.request && (landmarks.needsRebase || landmarks.planQuery.isError) ?
           <p className="w-56 max-w-full rounded-[var(--radius-token-md)] bg-[var(--color-obsidian)] p-3 text-xs text-white/85" role="status">
-            {tLandmarks(landmarks.needsRebase ? "recovery.conflict" : landmarks.planQuery.isError ? "readErrorDescription" : "saveErrorDescription")}
+            {tLandmarks(landmarks.needsRebase ? "recovery.conflict" : "readErrorDescription")}
           </p> : null}
         {landmarksPlacement ? <CaseImageLandmarksCreationControls placement={landmarksPlacement}
           canPlace={canPlaceLandmarks} marking={tool === "mark"} canCancel={!landmarks.locked && !landmarks.deleting}
@@ -1413,7 +1530,7 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
           onSelectPoint={point => { if (landmarks.selectPoint(point)) { setTool("mark"); focusViewerViewport() } }}
           onMark={() => { if (canPlaceLandmarks) { setTool("mark"); focusViewerViewport() } }} onCancel={cancelLandmarksPlacement}
           readFailure={landmarks.planQuery.isError ? { canRetry: landmarks.canRetryRead, onRetry: () => { void landmarks.refreshRead() } } : undefined} />
-          : landmarksMethod && (visibleLandmarksEditor && landmarks.geometry || savedLandmarks) && !landmarksRecovery.active ? <CaseImageLandmarksAdjustmentControls target={landmarksTarget} canAdjust={canAdjustLandmarks}
+          : landmarksMethod && (visibleLandmarksEditor && landmarks.geometry || savedLandmarks) ? <CaseImageLandmarksAdjustmentControls target={landmarksTarget} canAdjust={canAdjustLandmarks}
             method={landmarksMethod} editing={Boolean(visibleLandmarksEditor)}
             canOpen={landmarks.canOpen} onEdit={() => openLandmarks()} canPresent={canPresentLandmarks}
             valueVisible={!display.settings.hiddenLandmarksValue} onToggleValue={() => { if (canPresentLandmarks) display.setLandmarksValueVisible(Boolean(display.settings.hiddenLandmarksValue)) }}
@@ -1424,17 +1541,15 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
           </CaseImageLandmarksAdjustmentControls>
             : <CaseImageLandmarksValues saved={savedLandmarks} readUnverified={landmarksReadUnverified} loading={!landmarks.plan && landmarks.planQuery.isFetching}
               readFailure={landmarks.planQuery.isError ? { canRetry: landmarks.canRetryRead, onRetry: () => { void landmarks.refreshRead() } } : undefined}
-              emptyAction={!landmarks.editor && !landmarksRecovery.active && !landmarksDeletion.request ?
+              emptyAction={!landmarks.editor && !landmarksDeletion.request ?
                 <button type="button" disabled={!landmarks.canOpen} onClick={enterLandmarks}
                   className="min-h-9 w-full rounded-[var(--radius-token-sm)] bg-white/10 px-3 text-left text-xs font-medium text-white outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-40">
                   {tLandmarks("startMarking")}
                 </button> : null} />}
-        {landmarksRecovery.active && !landmarksDeletion.request ? <CaseImageLandmarksRecovery recovery={{ ...landmarksRecovery, check: landmarksActions.check, discard: cancelLandmarksPlacement }} /> : null}
       </section>
         : circleVisible ? <section aria-label={tCircle("title")} className="flex max-h-full flex-col items-start gap-2">
-        {circlePlacing || circleRecovery.active && !visibleCircleEditor || circleDeletion.request && circleDeletion.committed ? circleValues : null}
-        {circleDeletion.request && circleDeletion.committed ? null : circleRecovery.active && !visibleCircleEditor ? <CaseImageCircleRecovery recovery={{ ...circleRecovery, check: circleActions.check, discard: cancelCircle }} />
-          : circlePlacing ? <CaseImageCircleCreationControls
+        {circlePlacing || circleDeletion.request && circleDeletion.committed ? circleValues : null}
+        {circleDeletion.request && circleDeletion.committed ? null : circlePlacing ? <CaseImageCircleCreationControls
           placement={circle.placement}
           canPlace={circle.canEdit && !circle.needsRebase} canCancel={circleCreating && !circle.locked && !circle.deleting}
           onPlaceCentered={placeCircleCentered} onCancel={cancelCircle}
@@ -1450,8 +1565,8 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
           <span className="sr-only">{tCircle("viewer.adjustHint")}</span>
         </CaseImageCircleToolbar>}
       </section> : angleVisible ? <section aria-label={tAngle("title")} className="flex max-h-full flex-col items-start gap-2">
-        {anglePlacing || angleRecovery.active && !visibleAngleEditor || angleDeletion.request && angleDeletion.committed ? angleValues : null}
-        {angleDeletion.request && angleDeletion.committed ? null : angleRecovery.active && !visibleAngleEditor ? <CaseImageAngleRecovery recovery={angleRecovery} /> : anglePlacing ? <CaseImageAngleCreationControls placement={angle.placement}
+        {anglePlacing || angleDeletion.request && angleDeletion.committed ? angleValues : null}
+        {angleDeletion.request && angleDeletion.committed ? null  : anglePlacing ? <CaseImageAngleCreationControls placement={angle.placement}
           canStartNew={canStartNewAngle}
           canPlace={angle.canEdit && !angle.needsRebase} canCancel={!angle.locked && !angle.deleting}
           onNew={newAngle} onPlaceCentered={placeAngleCentered} onCancel={cancelAngle} /> : <CaseImageAngleToolbar
@@ -1467,7 +1582,13 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
           <span className="sr-only">{tAngle("viewer.adjustHint")}</span>
         </CaseImageAngleToolbar>}
       </section>
+        : distanceVisible && selectedCrossing ? <CaseImageDistanceCrossingToolbar key={selectedCrossingId}
+          intersection={selectedCrossing} first={selectedCrossingNumbers[0]} second={selectedCrossingNumbers[1]}
+          disabled={!canChangeSelectedQuadrant} onBack={closeDistanceCrossing}
+          onChange={quadrant => changeDistanceQuadrant(selectedCrossing.firstId, selectedCrossing.secondId, quadrant)} />
         : distanceVisible ? <CaseImageDistanceToolbar name={distanceName} hasGeometry={Boolean(distanceEditor?.geometry ?? selectedDistance)} editing={Boolean(distanceEditor)}
+        angleLock={segmentValueId ? { locked: lineAngleLocked, disabled: !canChangeLineAngle,
+          onToggle: () => { if (canChangeLineAngle) display.setLineAngleLocked(segmentValueId, !lineAngleLocked) } } : undefined}
         measure={segmentMeasure} canChangeMeasure={canChangeSegmentMeasure}
         onMeasureChange={measure => { if (segmentValueId && canChangeSegmentMeasure) display.setSegmentMeasure(segmentValueId, measure) }}
         selection={selectedDistance ? { id: selectedDistance.id, locked: selectedDistance.locked, canEdit: distance.canEdit,
@@ -1476,17 +1597,14 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
           onDelete: () => requestDistanceDeletion(selectedDistance.id) } : null}
         editable={distance.canAdjust} dirty={distance.hasChanges}
         creating={distanceEditor?.kind === "distance-create"}
-        canStartNew={distance.canCreate && !nextDistanceAfterGuide
-          && (!(distanceEditor?.kind === "distance-create" && distanceEditor.untouched) || (distance.plan?.document.objects.length ?? 500) < 499)
+        canStartNew={distance.canCreate
           && !deleteRequest && !angleDeletion.request && !circleDeletion.request && !landmarksDeletion.request} onNew={newDistance}
         target={distanceTarget} onTargetChange={part => { setDistanceTarget(part); setTool("mark") }} onNudge={nudgeDistance} onPlace={placeDistance}>
-        <CaseImageDistanceValues distances={distances} selectedId={distance.selectedId} preview={distancePreview} showLineNames={segmentMeasure === "length"}
-          onQuadrantChange={distance.canAdjust ? changeDistanceQuadrant : undefined} quadrantLineId={visibleDistanceEditor?.id}
-          intersections={intersections} measures={display.settings.segmentMeasures}
-          dirtyId={distanceEditor?.kind === "distance-update" && distanceGeometryChanged ? distanceEditor.id : null}
-          selectionDisabled={!distance.canSelect || distance.hasChanges} onSelect={selectDistance} />
+        <CaseImageDistanceValues distances={distances} selectedId={distance.selectedId} preview={distancePreview} showLineNames
+          measures={display.settings.segmentMeasures}
+          dirtyId={distanceEditor?.kind === "distance-update" && distanceGeometryChanged ? distanceEditor.id : null} />
       </CaseImageDistanceToolbar> : undefined}
-      contextControls={visibleTploEditor && tploFragmentDrawing && !tploDialogOpen && !tploRecovery.active && !tplo.needsRebase && !tplo.planQuery.isError ? {
+      contextControls={visibleTploEditor && tploFragmentDrawing && !tploDialogOpen && !tplo.needsRebase && !tplo.planQuery.isError ? {
         anchor: visibleTploEditor.fragment?.points.at(-1) ?? currentTploGeometry?.edge ?? null,
         avoidPoints: visibleTploEditor.fragment?.points.length ? visibleTploEditor.fragment.points
           : currentTploGeometry ? [currentTploGeometry.edge] : undefined,
@@ -1494,49 +1612,53 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
           canEdit={tplo.canEdit && !tploGestureActive}
           onFinish={() => { if (tplo.finishFragment(visibleTploEditor.id)) focusViewerViewport() }}
           onCancel={() => { if (tplo.cancelFragment(visibleTploEditor.id)) focusViewerViewport() }} />,
-      } : visibleTploEditor && !tploPlacement && !tploDialogOpen && !tploRecovery.active
+      } : visibleTploEditor && !tploPlacement && !tploDialogOpen
         && (tplo.hasChanges || tplo.needsRebase || tplo.planQuery.isError) ? { anchor: currentTploGeometry?.edge ?? null,
           content: <CaseImageTploActions creating={visibleTploEditor.kind === "tplo-create"} canSave={tplo.canSave && !tploGestureActive && rotationGestureDegrees === null}
             canCancel={!tplo.locked && !tplo.deleting} stale={tplo.needsRebase} fragmentDrawing={tploFragmentDrawing}
             onSave={() => void tploGeometryActions.save()} onCancel={() => cancelTploGeometry()} /> }
         : showLandmarksActions && landmarksActionEditor ? { anchor: landmarksActionAnchor, content: <CaseImageLandmarksActions
-        creating={!savedLandmarks} needsRebase={landmarks.needsRebase} receipt={landmarks.receipt}
-        pending={landmarksRecovery.pending || landmarks.save.isPending} canSave={landmarks.canSave} canCheck={landmarksRecovery.canCheck}
-        canCancel={!landmarks.locked && !landmarks.deleting && (!landmarksRecovery.active || landmarksRecovery.canDiscard)}
+        creating={!savedLandmarks} needsRebase={landmarks.needsRebase} canSave={landmarks.canSave}
+        canCancel={!landmarks.locked && !landmarks.deleting}
         readError={landmarks.planQuery.isError} canRetryRead={landmarks.canRetryRead} onRetryRead={() => { void landmarks.refreshRead() }}
-        onCancel={cancelLandmarksPlacement} onSave={() => { void landmarksActions.save() }} onCheck={() => { void landmarksActions.check() }} /> }
+        onCancel={cancelLandmarksPlacement} onSave={() => { void landmarksActions.save() }} /> }
         : showCircleActions && visibleCircleEditor ? { anchor: circleActionAnchor, content: <CaseImageCircleActions
-        creating={circleCreating} needsRebase={circle.needsRebase} receipt={circle.receipt} pending={circleRecovery.pending || circle.save.isPending}
-        canSave={circle.canSave} canCheck={circleRecovery.canCheck}
-        canCancel={!circle.locked && !circle.deleting && (!circleRecovery.active || circleRecovery.canDiscard)}
+        creating={circleCreating} needsRebase={circle.needsRebase}
+        canSave={circle.canSave}
+        canCancel={!circle.locked && !circle.deleting}
         readError={circle.planQuery.isError} canRetryRead={circle.canRetryRead} onRetryRead={refreshCircleRead}
-        onCancel={cancelCircle} onSave={() => void circleActions.save()} onCheck={() => void circleActions.check()} /> }
+        onCancel={cancelCircle} onSave={() => void circleActions.save()} /> }
         : showAngleActions && visibleAngleEditor ? { anchor: angleActionAnchor, content: <CaseImageAngleActions
-        creating={visibleAngleEditor.kind === "angle-create"} needsRebase={angle.needsRebase} receipt={angle.receipt} pending={angleRecovery.pending || angle.save.isPending}
-        canSave={angle.canSave} canCheck={angleRecovery.canCheck}
-        canCancel={!angle.locked && !angle.deleting && (!angleRecovery.active || angleRecovery.canDiscard)}
+        creating={visibleAngleEditor.kind === "angle-create"} needsRebase={angle.needsRebase}
+        canSave={angle.canSave}
+        canCancel={!angle.locked && !angle.deleting}
         readError={angle.planQuery.isError} canRetryRead={angle.canRetryRead} onRetryRead={refreshAngleRead}
-        onCancel={cancelAngle} onSave={() => void angleActions.save()} onCheck={() => void angleActions.check()} /> }
+        onCancel={cancelAngle} onSave={() => void angleActions.save()} /> }
         : showDistanceActions && distanceEditor ? { anchor: actionAnchor, content: <CaseImageDistanceActions
         intent={distanceEditor.kind === "distance-create" ? "create" : "update"} dirty={distance.hasChanges}
-        cancelDisabled={distance.locked || distance.deleting} needsRebase={distance.needsRebase} receipt={distance.receipt}
-        pending={distance.save.isPending || distance.receipt.phase === "saving" || distance.receipt.phase === "checking"}
-        canSave={distance.canSave} canCheck={!distance.deleting && !distance.save.isPending} readError={distance.planQuery.isError} canRetryRead={distance.canRetryRead}
-        onCancel={cancelDistance} onSave={() => void distanceActions.save()} onCheck={() => void distanceActions.check()} onRetryRead={refreshDistanceRead} /> } : undefined}
-      distanceOverlay={distanceVisible ? { distances, preview: distancePreview, activeGeometry: actionGeometry, intersections,
-        onQuadrantChange: distance.canAdjust ? changeDistanceQuadrant : undefined,
-        emphasizeActive: segmentMeasure === "length", measures: display.settings.segmentMeasures,
+        cancelDisabled={distance.locked || distance.deleting} needsRebase={distance.needsRebase}
+        canSave={distance.canSave} readError={distance.planQuery.isError} canRetryRead={distance.canRetryRead}
+        onCancel={cancelDistance} onSave={() => void distanceActions.save()} onRetryRead={refreshDistanceRead} /> } : undefined}
+      scenePicking={scenePicking}
+      distanceOverlay={{ distances, preview: distancePreview, activeGeometry: actionGeometry, intersections,
+        lockedLineAngles: display.settings.lockedLineAngles,
+        selectedCrossingId, onCrossingSelect: !sceneBusy && (concludesOnExit || sceneExit.action === "free" && distance.canSelect)
+          ? (firstId, secondId) => requestScene({ family: "crossing", id: distancePairKey(firstId, secondId) }) : undefined,
+        onCrossingDeselect: closeDistanceCrossing,
+        onQuadrantChange: canChangeSelectedQuadrant ? changeDistanceQuadrant : undefined,
+        measures: display.settings.segmentMeasures,
         hiddenValueIds: display.settings.hiddenDistanceValues, hideActiveSaved: distanceGeometryChanged,
-        labelOnlyId: visibleDistanceEditor?.id, selectedId: distance.selectedId } : undefined}
+        labelOnlyId: visibleDistanceEditor?.id, selectedId: distanceVisible ? distance.selectedId : null }}
       onMeasurementGeometryReady={setMeasurementGeometry}
-      circleOverlay={circleVisible && circleDrawingAvailable ? { circles, selectedId: circle.selectedId,
+      circleOverlay={circleDrawingAvailable ? { circles, selectedId: circleVisible ? circle.selectedId : null,
         labelOnlyId: visibleCircleEditor?.id, preview: circlePreview, measures: display.settings.circleMeasures, hiddenValueIds: display.settings.hiddenCircleValues } : undefined}
-      angleOverlay={angleVisible ? { angles, selectedId: angle.selectedId, labelOnlyId: visibleAngleEditor?.id,
-        preview: anglePreview, hiddenValueIds: display.settings.hiddenAngleValues } : undefined}
-      landmarksOverlay={landmarksVisible && landmarksDimensionsAvailable && !landmarksPlacement ? { saved: savedLandmarks,
+      angleOverlay={{ angles, selectedId: angleVisible ? angle.selectedId : null, labelOnlyId: visibleAngleEditor?.id,
+        preview: anglePreview, hiddenValueIds: display.settings.hiddenAngleValues }}
+      landmarksOverlay={landmarksDimensionsAvailable && !landmarksPlacement && (savedLandmarks || landmarksPreview) ? { saved: savedLandmarks,
         valueVisible: !display.settings.hiddenLandmarksValue, preview: landmarksPreview, labelOnly: Boolean(visibleLandmarksEditor) } : undefined}
-      tploOverlay={tploVisible && tploDrawingAvailable ? { objects: savedTplo, selectedId: tplo.selectedId,
-        labelOnlyId: visibleTploEditor?.id, dirtyId: dirtyTploId, showResult: false }
+      tploOverlay={tploDrawingAvailable ? { objects: savedTplo, selectedId: tploVisible ? tplo.selectedId : null,
+        labelOnlyId: visibleTploEditor?.id, dirtyId: dirtyTploId, showResult: false,
+        sawArcDegrees: display.settings.sawArcDegrees, mmPerPixel: tplo.plan?.document.calibration?.result?.mm_per_pixel }
         : undefined}
       interactionNotice={landmarksMethodDialog ? <CaseImageLandmarksMethodDialog
         onStart={() => openLandmarks("create")}
@@ -1551,7 +1673,8 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
           else document.querySelector<HTMLButtonElement>("nav button[aria-pressed=true]")?.focus({ preventScroll: true })
         }} /> : null} editor={visibleTploEditor && tploDrawingAvailable && (tplo.originGeometry || tploPlacement) ? {
       kind: "tplo", id: visibleTploEditor.id, baseRevision: visibleTploEditor.baseRevision, contextGeneration: tplo.contextGeneration,
-      geometry: tplo.originGeometry, editable: tplo.canEdit && !tploDialogOpen, originEditable: tplo.ui.comparison === "original", tool, onToolChange: setTool,
+      geometry: tplo.originGeometry && sawArcDegrees !== undefined ? { ...tplo.originGeometry, arcDegrees: sawArcDegrees } : tplo.originGeometry,
+      editable: tplo.canEdit && !tploDialogOpen, originEditable: Boolean(sawEditor) || tplo.ui.comparison === "original", tool, onToolChange: setTool,
       rotation: { degrees: visibleTploEditor.rotation_degrees, active: Boolean(tplo.ui.rotationActive),
         enabled: tplo.canEdit && !tploFragmentDrawing && tploLocal.simulation.status === "available",
         onPreview: onTploRotationPreview, onChange: degrees => { tplo.changeRotation(degrees, visibleTploEditor.id) } },
@@ -1560,48 +1683,52 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
       onFragmentPoint: (point, count) => { tplo.appendFragmentPoint(point, count, visibleTploEditor.id) },
       picking: tploPicking, keyboardTarget: tploTarget, onKeyboardTargetChange: tplo.selectTarget,
       onGeometryPreview: onTploGeometryPreview,
-      onGeometryChange: (geometry, target) => { tplo.changeOrigin(geometry, visibleTploEditor.id, target) },
-    } : tploVisible && !tplo.editor && !tploRecovery.active ? { kind: "tplo-select", picking: tploPicking }
+      onGeometryChange: (geometry, target) => {
+        if (!sawEditor) tplo.changeOrigin(geometry, visibleTploEditor.id, target)
+        else if (tplo.changeSaw(geometry, sawEditor.id) && geometry.arcDegrees !== undefined && geometry.arcDegrees !== sawArcDegrees) display.setSawArc(sawEditor.id, geometry.arcDegrees)
+      },
+    } : tploVisible && !tplo.editor ? { kind: "tplo-select", picking: tploPicking }
       : tploIntent ? { kind: "none" } : calibrationEditing ? { kind: "calibration",
       editable: editing, marker: activeSection === "calibration" && calibrationEditing ? calibration.marker : null,
       markerKind: calibration.editor?.kind ?? "line", tool, onMarkerChange: calibration.changeMarker, onToolChange: setTool,
       onPointerActivity: setCalibrationActivity,
     } : visibleLandmarksEditor && landmarksDimensionsAvailable ? { kind: "landmarks",
-      onDeselect: () => { if (!landmarks.hasChanges && !landmarksRecovery.active) landmarks.closeCleanEditor() },
+      onDeselect: () => requestScene(null),
       baseRevision: visibleLandmarksEditor.baseRevision, contextGeneration: landmarks.contextGeneration,
       sessionKey: visibleLandmarksEditor.sessionId, geometrySequence: visibleLandmarksEditor.localSequence ?? 0,
       geometry: landmarks.geometry, placement: landmarksPlacement ?? undefined, editable: canEditLandmarks, tool, onToolChange: setTool,
-      onPointerActivity: landmarksActions.setPointerActive, onViewportActivity: landmarksActions.setViewportActivity,
+
       keyboardTarget: landmarksTarget, onKeyboardTargetChange: setLandmarksTarget, onGeometryPreview: onLandmarksGeometryPreview,
-      onPlacePoint: (point, name) => { if (landmarks.placePoint(point, name)) landmarksActions.queueAutosave() },
-      onGeometryChange: geometry => { if (landmarks.changeGeometry(geometry)) landmarksActions.queueAutosave() },
+      onPlacePoint: (point, name) => { if (landmarks.placePoint(point, name)) landmarksActions.conclude() },
+      onGeometryChange: geometry => { if (landmarks.changeGeometry(geometry)) landmarksActions.conclude() },
     } : visibleCircleEditor ? { kind: "circle", id: visibleCircleEditor.id, baseRevision: visibleCircleEditor.baseRevision,
       sessionKey: visibleCircleEditor.sessionId ?? visibleCircleEditor.id, geometrySequence: visibleCircleEditor.localSequence ?? 0,
       contextGeneration: circle.contextGeneration, geometry: circle.geometry, placement: circle.placement ?? undefined,
-      onPlacePoint: (point, step) => { if (circle.placePoint(point, visibleCircleEditor.id, step)) circleActions.queueAutosave() }, onPlaceCentered: placeCircleCentered,
-      onPointerActivity: circleActions.setPointerActive, onViewportActivity: circleActions.setViewportActivity,
+      onPlacePoint: (point, step) => { if (circle.placePoint(point, visibleCircleEditor.id, step)) circleActions.conclude() }, onPlaceCentered: placeCircleCentered,
+
       picking: circlePicking, onGeometryPreview: onCircleGeometryPreview,
       keyboardTarget: circleTarget, onKeyboardTargetChange: setCircleTarget,
       editable: circle.canAdjust, tool, onToolChange: setTool,
-      onGeometryChange: geometry => { if (circle.changeGeometry(geometry, visibleCircleEditor.id)) circleActions.queueAutosave() },
+      onGeometryChange: geometry => { if (circle.changeGeometry(geometry, visibleCircleEditor.id)) circleActions.conclude() },
     } : visibleAngleEditor ? { kind: "angle", id: visibleAngleEditor.id, baseRevision: visibleAngleEditor.baseRevision,
       sessionKey: visibleAngleEditor.sessionId ?? visibleAngleEditor.id, geometrySequence: visibleAngleEditor.localSequence ?? 0,
       contextGeneration: angle.contextGeneration, geometry: angle.geometry,
       placement: angle.placement ?? undefined,
-      onPlacePoint: (point, step) => { if (angle.placePoint(point, visibleAngleEditor.id, step)) angleActions.queueAutosave() }, onPlaceCentered: placeAngleCentered,
-      onPointerActivity: angleActions.setPointerActive, onViewportActivity: angleActions.setViewportActivity,
+      onPlacePoint: (point, step) => { if (angle.placePoint(point, visibleAngleEditor.id, step)) angleActions.conclude() }, onPlaceCentered: placeAngleCentered,
+
       picking: anglePicking, onGeometryPreview: onAngleGeometryPreview,
       keyboardTarget: angleTarget, onKeyboardTargetChange: setAngleTarget,
       editable: angle.canAdjust, tool, onToolChange: setTool,
-      onGeometryChange: geometry => { if (angle.changeGeometry(geometry, visibleAngleEditor.id)) angleActions.queueAutosave() },
+      onGeometryChange: geometry => { if (angle.changeGeometry(geometry, visibleAngleEditor.id)) angleActions.conclude() },
     } : visibleDistanceEditor ? { kind: "distance", id: visibleDistanceEditor.id, geometry: visibleDistanceEditor.geometry,
+      lockAngle: lineAngleLocked,
       sessionKey: visibleDistanceEditor.sessionId ?? visibleDistanceEditor.id, geometrySequence: visibleDistanceEditor.localSequence ?? 0,
       intent: visibleDistanceEditor.kind === "distance-create" ? "create" : "update", picking,
-      onGeometryPreview: onDistanceGeometryPreview, onPointerActivity: distanceActions.setPointerActive, onViewportActivity: distanceActions.setViewportActivity,
+      onGeometryPreview: onDistanceGeometryPreview,
       keyboardTarget: distanceTarget, onKeyboardTargetChange: setDistanceTarget,
       editable: distanceEditing && distance.canAdjust, tool,
       onGeometryChange: (geometry, source) => {
-        if (distance.changeGeometry(geometry, visibleDistanceEditor.id)) distanceActions.queueAutosave(source)
+        if (distance.changeGeometry(geometry, visibleDistanceEditor.id)) distanceActions.conclude()
       }, onToolChange: setTool,
     } : circleVisible ? { kind: "circle-select", picking: circlePicking }
       : angleVisible ? { kind: "angle-select", picking: anglePicking } : distanceVisible ? { kind: "distance-select", picking } : { kind: "none" }} />
@@ -1609,10 +1736,10 @@ function CaseImageWorkspace({ cameraStore, image, activeSection, onSectionChange
     <CaseImageCircleDeleteDialog deletion={circleDeletion} />
     <CaseImageLandmarksDeleteDialog deletion={landmarksDeletion} />
     <CaseImageTploDeleteDialog deletion={tploDeletion} />
-    {deleteRequest ? <CaseImageDistanceDeleteDialog name={deleteRequest.name} phase={deletePhase} pending={deletePending}
+    {deleteRequest ? <CaseImageDistanceDeleteDialog name={deleteRequest.name} phase="idle" pending={false}
       conflict={deleteConflict} readError={distance.planQuery.isError} dirty={Boolean(!deleteDraft && distance.hasChanges)}
-      canConfirm={!deletePending && !distance.deleting && (deletePhase === "uncertain" || (distance.planQuery.isError ? distance.canRetryRead : deleteConflict || distance.canEdit))}
-      canCancel={!distance.locked && !distance.deleting && !deletePending} onCancel={cancelDistanceDeletion} onConfirm={() => void confirmDistanceDeletion()} /> : null}
+      canConfirm={!distance.deleting && (distance.planQuery.isError ? distance.canRetryRead : deleteConflict || distance.canEdit)}
+      canCancel={!distance.locked && !distance.deleting} onCancel={cancelDistanceDeletion} onConfirm={() => void confirmDistanceDeletion()} /> : null}
   </>
 }
 

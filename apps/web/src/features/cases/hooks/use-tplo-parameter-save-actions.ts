@@ -23,7 +23,7 @@ function useTploParameterSaveActions(tplo: ImageTploState, identity: { caseId: s
     try {
       const result = await tplo.submit()
       if (!mounted.current || scope.current !== owner || owner.editorGeneration !== generation || !result || result.code === "CLINICAL_CONTEXT_CHANGED") return
-      if (result.phase === "saved") { onSaved(); toast.success(t("parameters.saved"), { description: t("parameters.global") }) }
+      if (result.phase === "saved") onSaved()
       else if (result.code !== "OPERATION_BLOCKED") toast.error(t("parameters.saveError"), {
         description: t(result.phase === "conflict" ? "recovery.conflict" : result.phase === "uncertain" ? "recovery.uncertain"
           : result.code === "CLINICAL_VALIDATION_INVALID" || result.code === "PLAN_SAVE_NOT_ALLOWED" ? "parameters.reviewBlocked" : "parameters.saveErrorDescription"),

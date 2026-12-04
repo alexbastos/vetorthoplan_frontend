@@ -7,26 +7,32 @@ import { segmentCircleInPixels, segmentMeasureFor, type SegmentMeasure } from ".
 import type { ViewerOverlayView } from "./viewer-editor"
 import type { ImagePoint } from "../types/case-workspace"
 import type { DistanceQuadrant } from "./distance-measurement-geometry"
-import { angularMarkerStyle } from "./measurement-marker-style"
+import { crossingMarkerStyle } from "./measurement-marker-style"
+import { distancePairKey } from "./distance-measurement-geometry"
 
 type DistanceOverlayData = {
   distances: readonly SavedDistance[]; selectedId: string | null; labelOnlyId?: string
   preview?: DistancePreview | null; activeGeometry?: DistancePreview["geometry"] | null
-  intersections: readonly DistanceIntersection[]; emphasizeActive: boolean; hiddenValueIds?: readonly string[]
+  intersections: readonly DistanceIntersection[]; hiddenValueIds?: readonly string[]
   measures?: Readonly<Record<string, SegmentMeasure>>
+  lockedLineAngles?: readonly string[]
   /** Do not show the old saved value while its replacement has no valid preview. */
   hideActiveSaved?: boolean
   onQuadrantChange?: (firstId: string, secondId: string, quadrant: DistanceQuadrant) => void
+  selectedCrossingId?: string | null
+  onCrossingSelect?: (firstId: string, secondId: string) => void
+  onCrossingDeselect?: () => void
 }
 type DistanceLabels = { length: (mm: number) => string; angle: (degrees: number) => string; unavailable: string }
 type DistanceDrawLine = {
   id: string; start: ImagePoint; end: ImagePoint; value: string; preview: boolean
   selected: boolean; reference: boolean; drawLine: boolean; measure: SegmentMeasure
   circle: ReturnType<typeof segmentCircleInPixels>; label: { point: ImagePoint; angle: number } | null
+  lockAngle?: boolean; highlighted?: boolean
 }
 type DistanceDrawIntersection = {
   id: string; value: string; point?: ImagePoint
-  center: ImagePoint; regionVisible: boolean
+  center: ImagePoint; regionVisible: boolean; selected?: boolean
   start: ImagePoint; end: ImagePoint; through: ImagePoint
   radius: number; sweep: number
 }
@@ -36,8 +42,8 @@ function pointAt(origin: ImagePoint, angle: number, distance: number): ImagePoin
   return { x: origin.x + Math.cos(angle) * distance, y: origin.y + Math.sin(angle) * distance }
 }
 
-function comparisonMarker(arc: DistanceIntersection, pixel: number) {
-  const radius = angularMarkerStyle.radiusPx * pixel
+function comparisonMarker(arc: DistanceIntersection, pixel: number, selected: boolean) {
+  const radius = (selected ? crossingMarkerStyle.selectedRadiusPx : crossingMarkerStyle.radiusPx) * pixel
   const at = (angle: number) => pointAt(arc.center, angle, radius)
   const start = at(arc.start), end = at(arc.start + arc.sweep)
   const through = at(arc.start + arc.sweep / 2)
@@ -88,6 +94,8 @@ function lengthLabel(start: ImagePoint, end: ImagePoint, crossing: ImagePoint | 
 function layoutDistanceOverlay(data: DistanceOverlayData, view: ViewerOverlayView, labels: DistanceLabels): DistanceOverlayLayout {
   if (!Number.isFinite(view.scale) || view.scale <= 0) return { lines: [], intersections: [] }
   const { selectedId, labelOnlyId, preview, activeGeometry, measures } = data
+  const selectedCrossing = data.intersections.find(item => distancePairKey(item.firstId, item.secondId) === data.selectedCrossingId)
+  const highlightedIds = new Set(selectedCrossing ? [selectedCrossing.firstId, selectedCrossing.secondId] : selectedId ? [selectedId] : [])
   const pixel = 1 / view.scale
   const hiddenValues = new Set(data.hiddenValueIds)
   const items = data.distances.filter(({ line }) => line.id !== preview?.id
@@ -100,13 +108,12 @@ function layoutDistanceOverlay(data: DistanceOverlayData, view: ViewerOverlayVie
     start: imagePointToPixels(item.geometry.start, view), end: imagePointToPixels(item.geometry.end, view),
     circle: segmentCircleInPixels(item.geometry, segmentMeasureFor(item.id, measures), view),
   }))
-  const ordered = [...pixelItems.filter(item => item.id !== selectedId), ...pixelItems.filter(item => item.id === selectedId)]
-  const useReferenceColors = data.emphasizeActive && Boolean(selectedId) && items.length > 1
+  const ordered = [...pixelItems.filter(item => !highlightedIds.has(item.id)), ...pixelItems.filter(item => highlightedIds.has(item.id))]
   const occupied: LabelBox[] = []
   const obstacles: LabelObstacle[] = []
   for (const { id, start, end } of pixelItems) {
     obstacles.push({ start, end, padding: 2 * pixel })
-    if (id === selectedId || !useReferenceColors) {
+    if (highlightedIds.has(id)) {
       const padding = (id === labelOnlyId ? 8 : 6) * pixel
       obstacles.push({ start, end: start, padding }, { start: end, end, padding })
     }
@@ -120,21 +127,18 @@ function layoutDistanceOverlay(data: DistanceOverlayData, view: ViewerOverlayVie
     if (circle) obstacles.push({ center: circle.center, radius: circle.radiusPx, padding: 2 * pixel })
   }
   const crossingsByLine = new Map<string, ImagePoint>()
-  const markerCells = new Set<string>()
   const markers: { drawing: DistanceDrawIntersection; intersection: DistanceIntersection; edge: number }[] = []
-  // Active pairs arrive first. The panel keeps every pair even when screen space is insufficient.
-  for (const intersection of data.intersections) {
+  const crossingOrder = selectedCrossing ? [selectedCrossing, ...data.intersections.filter(item => item !== selectedCrossing)] : data.intersections
+  for (const intersection of crossingOrder) {
     const { firstId, secondId, center } = intersection
     if (!crossingsByLine.has(firstId)) crossingsByLine.set(firstId, center)
     if (!crossingsByLine.has(secondId)) crossingsByLine.set(secondId, center)
-    const cell = `${Math.floor(center.x * view.scale / 12)}:${Math.floor(center.y * view.scale / 12)}`
-    if (markerCells.has(cell)) continue
-    const marker = comparisonMarker(intersection, pixel)
+    const selected = distancePairKey(firstId, secondId) === data.selectedCrossingId
+    const marker = comparisonMarker(intersection, pixel, selected)
     if (!marker) continue
-    markerCells.add(cell)
     obstacles.push(...marker.obstacles)
-    markers.push({ drawing: { id: `${firstId}:${secondId}`, value: labels.angle(intersection.degrees), center,
-      regionVisible: selectedId === firstId || selectedId === secondId, ...marker },
+    markers.push({ drawing: { id: distancePairKey(firstId, secondId), value: labels.angle(intersection.degrees), center, selected,
+      regionVisible: selected || selectedId === firstId || selectedId === secondId, ...marker },
       intersection, edge: marker.edge })
   }
   for (const marker of markers) {
@@ -154,10 +158,11 @@ function layoutDistanceOverlay(data: DistanceOverlayData, view: ViewerOverlayVie
       if (angle >= 90) angle -= 180
       if (angle < -90) angle += 180
       const point = lengthLabels.get(item.id)
-      return { ...item, selected: item.id === selectedId, reference: useReferenceColors && item.id !== selectedId,
+      return { ...item, selected: item.id === selectedId, reference: !highlightedIds.has(item.id),
+        lockAngle: data.lockedLineAngles?.includes(item.id.toLowerCase()), highlighted: highlightedIds.has(item.id),
         drawLine: item.id !== labelOnlyId, measure: segmentMeasureFor(item.id, measures), label: point ? { point, angle } : null }
     }),
-    intersections: markers.map(marker => marker.drawing),
+    intersections: [...markers.filter(marker => !marker.drawing.selected), ...markers.filter(marker => marker.drawing.selected)].map(marker => marker.drawing),
   }
 }
 

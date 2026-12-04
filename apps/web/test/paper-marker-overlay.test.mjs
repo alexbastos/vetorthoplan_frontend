@@ -17,6 +17,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   }
   return nextResolve(specifier, context)
 }, load(url, context, nextLoad) {
+  if (url.endsWith(".module.css")) return { format: "module", shortCircuit: true, source: "export default new Proxy({}, { get: (_, name) => name })" }
   if (url.endsWith(".tsx") && !url.includes("/node_modules/")) return { format: "module", shortCircuit: true,
     source: ts.transpileModule(readFileSync(new URL(url), "utf8"), { compilerOptions: {
       jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022,
@@ -30,6 +31,8 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http:
 for (const name of ["window", "document", "navigator", "HTMLElement", "Element", "Node", "DocumentFragment", "NodeFilter", "HTMLInputElement", "CustomEvent", "MutationObserver", "getComputedStyle"])
   Object.defineProperty(globalThis, name, { configurable: true, value: name === "getComputedStyle" ? dom.window[name].bind(dom.window) : dom.window[name] })
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
+globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window)
+globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(dom.window)
 const runtime = installViewerPaperRuntime(dom.window, PaperMarkerScene)
 dom.window.PointerEvent = dom.window.MouseEvent
 dom.window.HTMLElement.prototype.setPointerCapture = function () {}
@@ -48,6 +51,7 @@ const { ViewerTopToolbar } = await import("../src/features/cases/components/view
 const { useViewerCamera } = await import("../src/features/cases/hooks/use-viewer-camera.ts")
 const { useViewerNavigation } = await import("../src/features/cases/hooks/use-viewer-navigation.ts")
 const { ViewerCameraStore } = await import("../src/features/cases/lib/viewer-camera-store.ts")
+const { toast } = await import("sonner")
 const { NextIntlClientProvider } = await import("next-intl")
 const messages = JSON.parse(readFileSync(new URL("../src/i18n/messages/pt-BR/cases.json", import.meta.url), "utf8"))
 const runtimeErrors = []
@@ -56,6 +60,7 @@ afterEach(() => { cleanup(); runtime.setMode("ready"); assert.deepEqual(runtimeE
 after(() => { runtime.restore(); dom.window.close() })
 
 const h = React.createElement
+const dialRotation = dial => String(Number.parseFloat(dial.style.transform.slice("rotate(".length)))
 const awaitViewer = view => runtime.ready(view, { waitFor, act, assert })
 const cameraImage = view => ({ style: { get transform() { return runtime.matrix(view) } } })
 const render = tree => renderTree(tree, { wrapper: ({ children }) => h(NextIntlClientProvider,
@@ -65,6 +70,49 @@ const props = () => ({
     width: 600, height: 400, scale: 0.5, pan: { x: 0, y: 0 }, mirrored: false },
   marker: { kind: "line", start: { x: 200, y: 250 }, end: { x: 800, y: 250 } },
   editable: true, activePart: null,
+})
+
+test("crossing scene selection retains close pairs and screen-sized hit regions through zoom and removal", async () => {
+  const { default: paper } = await import("paper/dist/paper-core.js")
+  const { PaperDistanceLayer } = await import("../src/features/cases/lib/paper-distance-layer.ts")
+  const { PaperMeasurementGeometry } = await import("../src/features/cases/lib/paper-measurement-geometry.ts")
+  const { layoutDistanceOverlay } = await import("../src/features/cases/lib/distance-overlay-layout.ts")
+  const scope = new paper.PaperScope()
+  scope.setup(new paper.Size(1000, 500))
+  try {
+    const geometry = new PaperMeasurementGeometry(scope), layer = new PaperDistanceLayer(scope)
+    const lines = [{ id: "a", start: { x: .2, y: .5 }, end: { x: .8, y: .5 } },
+      { id: "b", start: { x: .5, y: .1 }, end: { x: .5, y: .9 } },
+      { id: "c", start: { x: .515, y: .1 }, end: { x: .515, y: .9 } }]
+    const dimensions = { widthPx: 2000, heightPx: 1000 }
+    const intersections = geometry.intersections(lines, dimensions)
+    const data = { distances: lines.map(line => ({ line, result: { status: "available", lengthMm: 30 } })),
+      selectedId: "a", selectedCrossingId: "a:b", intersections }
+    const labels = { length: value => `${value} mm`, angle: value => `${value}°`, unavailable: "—" }
+    const style = { measurement: "#00ddff", anatomy: "#55dd55", comparison: "#ffbb55", interest: "#00ddff", circleStrokeWidth: 1, fontFamily: "Arial" }
+    for (const scale of [.25, 1, 2]) {
+      const layout = layoutDistanceOverlay(data, { ...dimensions, width: 1000, height: 500, scale, pan: { x: 0, y: 0 }, mirrored: false }, labels)
+      assert.equal(layout.intersections.length, 2, "nearby crossings cannot be deduplicated by their screen cell")
+      assert.deepEqual(layout.lines.map(item => [item.id, item.reference]).sort(), [["a", false], ["b", false], ["c", true]])
+      layer.update(layout, scale, false, style)
+      assert.ok(Math.abs(scope.project.getItem({ name: "intersection-region:a:b" }).radius * scale - 60) < 1e-8)
+      assert.ok(Math.abs(scope.project.getItem({ name: "intersection-region:a:c" }).radius * scale - 20) < 1e-8)
+      assert.equal(layer.pickCrossing({ x: 1000, y: 500 }).id, "a:b")
+      assert.equal(layer.pickCrossing({ x: 1030, y: 500 }).id, "a:c", "a nearby unselected centre remains reachable inside the expanded circle")
+      assert.equal(layer.pickCrossing({ x: 1000 - 59 / scale, y: 500 }).id, "a:b")
+      assert.equal(layer.pickCrossing({ x: 1000 - 80 / scale, y: 500 }), null)
+    }
+    lines[2].start = { x: .2, y: .2 }; lines[2].end = { x: .8, y: .8 }
+    const sameCentre = layoutDistanceOverlay({ ...data, intersections: geometry.intersections(lines, dimensions) },
+      { ...dimensions, width: 1000, height: 500, scale: 1, pan: { x: 0, y: 0 }, mirrored: true }, labels)
+    assert.equal(sameCentre.intersections.length, 3)
+    layer.update(sameCentre, 1, true, style)
+    assert.equal(layer.pickCrossing({ x: 1000, y: 500 }).id, "a:b", "coincident targets keep the selected pair on top")
+    layer.update(undefined, 1, false, undefined)
+    assert.equal(layer.pickCrossing({ x: 1000, y: 500 }), null)
+    assert.equal(scope.project.getItem({ name: "intersection-region:a:b" }), null)
+    geometry.remove()
+  } finally { scope.remove() }
 })
 
 test("captured calibration drags use the unbounded pointer before applying geometry constraints at image edges", async () => {
@@ -766,7 +814,8 @@ test("viewer download: JPG captures the current scene and ignores encoding compl
     assert.equal(downloads.length, 1)
     fireEvent.click(view.getByRole("button", { name: labels.download }))
     await act(async () => encodings[2].callback(null))
-    assert.equal(view.getByRole("alert").textContent, labels.downloadError)
+    await waitFor(() => assert.ok(toast.getToasts().some(item => item.title === labels.downloadErrorTitle && item.description === labels.downloadError)))
+    assert.equal(view.queryByRole("alert") === null, true, "download errors belong to Sonner, not the canvas")
     assert.equal(view.getByRole("button", { name: labels.download }).disabled, false)
   } finally {
     prototype.getContext = context; prototype.toBlob = toBlob
@@ -1244,6 +1293,45 @@ function toolEditor(family, fixture, changes, activity = []) {
     : family === "distance" ? { ...common, intent: "update" } : common
 }
 
+test("Paper angle lock constrains endpoint dragging and keeps semicircles and precision in the same retained scene", async () => {
+  for (const mirrored of [false, true]) {
+    const changes = [], fixture = { geometry: { start: { x: .2, y: .2 }, end: { x: .8, y: .8 } } }
+    const editor = { ...toolEditor("distance", fixture, changes), lockAngle: true }
+    const input = zoomInput({ mirrored, editor }), view = render(h(CaseImageViewer, input))
+    await awaitViewer(view)
+    const surface = view.container.querySelector("[data-calibration-viewport]"), scope = runtime.getScope(surface.querySelector("canvas"))
+    const at = point => scope.view.projectToView(point)
+    const beforeCamera = runtime.matrix(view), handle = runtime.item(view, "start"), cap = runtime.item(view, "lineEndSemiCircle:start")
+    assert.ok(cap.visible); assert.equal(handle.strokeColor, null)
+    const body = at({ x: 500, y: 250 })
+    contextDrag(surface, body.x, body.y)
+    assert.deepEqual(changes, []); assert.equal(runtime.matrix(view), beforeCamera, "a locked body neither edits nor pans")
+    const start = at({ x: 200, y: 100 })
+    contextTap(surface, start.x, start.y)
+    assert.ok(Math.abs(handle.radius * scope.view.zoom - 100) < 1e-8)
+    assert.ok(Math.abs(cap.firstSegment.point.getDistance(handle.position) * scope.view.zoom - 100) < 1e-8)
+    contextTap(surface, start.x, start.y)
+    const from = at({ x: 805, y: 407 }), to = at({ x: 905, y: 307 })
+    fireEvent.pointerDown(surface, { button: 0, clientX: from.x, clientY: from.y })
+    fireEvent.pointerMove(surface, { clientX: to.x, clientY: to.y }); await frame()
+    assert.deepEqual(changes, [], "preview cannot become an official edit before release")
+    const endCap = runtime.item(view, "lineEndSemiCircle:end"), endHandle = runtime.item(view, "end")
+    const midpoint = endCap.firstSegment.point.add(endCap.lastSegment.point).divide(2)
+    assert.ok(midpoint.getDistance(endHandle.position) < 1e-8, "semicircle follows the local frame without waiting for React acknowledgement")
+    fireEvent.pointerUp(surface, { clientX: to.x, clientY: to.y })
+    assert.equal(changes.length, 1)
+    assert.deepEqual(changes[0].start, fixture.geometry.start)
+    assert.ok(Math.abs(changes[0].end.x - changes[0].end.y) < .002, "original-pixel diagonal is preserved through reflected inverse input")
+    assert.ok(changes[0].end.x > .8)
+    assert.equal(runtime.matrix(view), beforeCamera)
+    view.rerender(h(CaseImageViewer, { ...input, editor: { ...editor, lockAngle: false } }))
+    await frame()
+    assert.equal(runtime.getScope(surface.querySelector("canvas")), scope)
+    assert.equal(cap.visible, false); assert.ok(handle.strokeColor)
+    view.unmount()
+  }
+})
+
 for (const [family, fixture] of Object.entries(toolFixtures)) test(`stage 6: ${family} shares precise handle and body editing without moving the camera`, async () => {
   for (const mirrored of [false, true]) {
     const changes = [], activity = [], editor = toolEditor(family, fixture, changes, activity)
@@ -1715,18 +1803,18 @@ test("stage 9: camera shortcuts move the view by five screen pixels and rotate o
   const project = scope.project, matrix = () => coefficients(cameraImage(view))
   const press = key => { fireEvent.keyDown(surface, { key }); fireEvent.keyUp(window, { key }) }
   press("."); await frame()
-  assert.equal(view.getByRole("slider").getAttribute("aria-valuenow"), "1")
+  assert.equal(dialRotation(view.getByRole("button", { name: messages.workspace.viewer.rotate })), "1")
   const before = matrix()
   fireEvent.keyDown(surface, { key: "ArrowRight" })
   fireEvent.keyDown(surface, { key: "ArrowRight", repeat: true, shiftKey: true })
   fireEvent.keyUp(window, { key: "ArrowRight" }); await frame()
   const after = matrix()
-  assert.ok(Math.abs(after[4] - before[4] + 10) < 1e-8)
+  assert.ok(Math.abs(after[4] - before[4] - 10) < 1e-8)
   assert.ok(Math.abs(after[5] - before[5]) < 1e-8)
   press("ArrowUp"); await frame()
-  assert.ok(Math.abs(matrix()[5] - after[5] - 5) < 1e-8)
+  assert.ok(Math.abs(matrix()[5] - after[5] + 5) < 1e-8)
   press("<"); await frame()
-  assert.equal(view.getByRole("slider").getAttribute("aria-valuenow"), "0")
+  assert.equal(dialRotation(view.getByRole("button", { name: messages.workspace.viewer.rotate })), "0")
   assert.equal(scope.project, project)
   assert.equal(view.container.querySelectorAll("canvas").length, 1)
   fireEvent.click(view.getByRole("button", { name: messages.workspace.viewer.reload })); await awaitViewer(view); await frame()
@@ -1734,44 +1822,44 @@ test("stage 9: camera shortcuts move the view by five screen pixels and rotate o
   assert.equal(scope.projects.length, 0)
 })
 
-test("stage 9: rotation dial follows pointer quadrants and settles outside, on blur, and before reload", async () => {
+test("stage 9: rotation dial follows mouse quadrants and settles outside, on blur, and before reload", async () => {
   const view = render(h(CaseImageViewer, zoomInput()))
   await awaitViewer(view)
-  const dial = view.getByRole("slider", { name: messages.workspace.viewer.rotate })
+  const dial = view.getByRole("button", { name: messages.workspace.viewer.rotate })
   dial.getBoundingClientRect = () => ({ left: 20, top: 20, width: 32, height: 32 })
-  const move = (x, y) => twoPointerEvent(window, "pointermove", 1, x, y, "mouse")
-  twoPointerEvent(dial, "pointerdown", 1, 36, 20, "mouse")
+  const move = (x, y) => fireEvent.mouseMove(window, { clientX: x, clientY: y })
+  fireEvent.mouseDown(dial, { button: 0, clientX: 36, clientY: 20 })
   move(52, 36); await frame()
-  assert.equal(dial.getAttribute("aria-valuenow"), "90")
+  assert.equal(dialRotation(dial), "90")
   move(36, 52); await frame()
-  assert.equal(dial.getAttribute("aria-valuenow"), "-180")
+  assert.equal(dialRotation(dial), "-180")
   move(20, 36); await frame()
-  assert.equal(dial.getAttribute("aria-valuenow"), "-90")
-  twoPointerEvent(window, "pointerup", 1, 20, 36, "mouse")
+  assert.equal(dialRotation(dial), "-90")
+  fireEvent.mouseUp(window, { button: 0, clientX: 20, clientY: 36 })
   const stopped = runtime.matrix(view)
   move(36, 20); await frame(); assert.equal(runtime.matrix(view), stopped)
-  twoPointerEvent(dial, "pointerdown", 1, 20, 36, "mouse")
+  fireEvent.mouseDown(dial, { button: 0, clientX: 20, clientY: 36 })
   move(52, 36); await frame()
   fireEvent(window, new dom.window.Event("blur"))
-  move(36, 20); await frame(); assert.equal(dial.getAttribute("aria-valuenow"), "90")
-  fireEvent.keyDown(dial, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" }); await frame()
-  assert.equal(dial.getAttribute("aria-valuenow"), "91")
-  twoPointerEvent(dial, "pointerdown", 1, 36, 20, "mouse")
+  move(36, 20); await frame(); assert.equal(dialRotation(dial), "90")
+  fireEvent.keyDown(dial, { key: "." }); fireEvent.keyUp(window, { key: "." }); await frame()
+  assert.equal(dialRotation(dial), "91")
+  fireEvent.mouseDown(dial, { button: 0, clientX: 36, clientY: 20 })
   move(20, 36); await frame()
   fireEvent.click(view.getByRole("button", { name: messages.workspace.viewer.reload })); await frame()
   move(52, 36); await frame()
   await awaitViewer(view)
-  assert.equal(dial.getAttribute("aria-valuenow"), "0")
-  twoPointerEvent(dial, "pointerdown", 1, 36, 20, "mouse")
+  assert.equal(dialRotation(dial), "0")
+  fireEvent.mouseDown(dial, { button: 0, clientX: 36, clientY: 20 })
   move(52, 36); await frame()
   view.rerender(h(CaseImageViewer, zoomInput({ interactionKey: "dial-new-image" })))
   await awaitViewer(view)
   const replacement = runtime.matrix(view)
   move(20, 36); await frame()
   assert.equal(runtime.matrix(view), replacement)
-  assert.equal(view.getByRole("slider").getAttribute("aria-valuenow"), "0")
+  assert.equal(dialRotation(view.getByRole("button", { name: messages.workspace.viewer.rotate })), "0")
   view.unmount()
-  move(20, 36); twoPointerEvent(window, "pointerup", 1, 20, 36, "mouse")
+  move(20, 36); fireEvent.mouseUp(window, { button: 0, clientX: 20, clientY: 36 })
   assert.equal(runtime.activeScopes.size, 0)
 })
 
@@ -1781,9 +1869,9 @@ for (const [family, fixture] of Object.entries(toolFixtures)) test(`stage 9: ${f
     if (family !== "calibration") editor.keyboardTarget = fixture.point
     const view = render(h(CaseImageViewer, zoomInput({ editor, mirrored })))
     await awaitViewer(view)
-    const dial = view.getByRole("slider")
-    for (let i = 0; i < 30; i++) fireEvent.keyDown(dial, { key: "ArrowRight", repeat: i > 0 })
-    fireEvent.keyUp(window, { key: "ArrowRight" }); await frame()
+    const dial = view.getByRole("button", { name: messages.workspace.viewer.rotate })
+    for (let i = 0; i < 30; i++) fireEvent.keyDown(dial, { key: ".", repeat: i > 0 })
+    fireEvent.keyUp(window, { key: "." }); await frame()
     fireEvent.click(view.getByRole("button", { name: messages.workspace.viewer.zoomIn })); await frame()
     const surface = view.container.querySelector("[data-calibration-viewport]"), scope = runtime.getScope(surface.querySelector("canvas"))
     const matrix = runtime.matrix(view), marker = runtime.item(view, fixture.item), original = scope.view.projectToView(marker.position)
@@ -1798,7 +1886,7 @@ for (const [family, fixture] of Object.entries(toolFixtures)) test(`stage 9: ${f
     fireEvent.keyUp(window, { key: "ArrowUp" }); await frame()
     assert.equal(changes.length, 1)
     assert.equal(runtime.matrix(view), matrix)
-    assert.equal(view.getByRole("slider").getAttribute("aria-valuenow"), "30")
+    assert.equal(dialRotation(view.getByRole("button", { name: messages.workspace.viewer.rotate })), "30")
     view.unmount()
   }
 })
@@ -1816,9 +1904,9 @@ test("stage 9: TPLO punctuation targets enabled clinical rotation while the dial
   assert.deepEqual(rotations, [])
   fireEvent.keyUp(window, { key: ">" }); assert.deepEqual(rotations, [19])
   assert.equal(runtime.matrix(view), matrix)
-  fireEvent.keyDown(view.getByRole("slider"), { key: "ArrowRight" })
-  fireEvent.keyUp(window, { key: "ArrowRight" }); await frame()
-  assert.equal(view.getByRole("slider").getAttribute("aria-valuenow"), "1")
+  fireEvent.keyDown(view.getByRole("button", { name: messages.workspace.viewer.rotate }), { key: "." })
+  fireEvent.keyUp(window, { key: "." }); await frame()
+  assert.equal(dialRotation(view.getByRole("button", { name: messages.workspace.viewer.rotate })), "1")
   assert.deepEqual(rotations, [19]); assert.deepEqual(changes, [])
   view.unmount()
   const locked = render(h(CaseImageViewer, zoomInput({ editor: { ...editor, editable: false, locked: true } })))
@@ -2096,7 +2184,7 @@ test("viewer controls: rotation and zoom sit outside the drawing surface and rel
   const initial = runtime.matrix(view)
   const surface = view.container.querySelector("[data-calibration-viewport]")
   const controls = view.container.querySelector("[data-viewer-camera-controls]"), toolbar = view.getByRole("toolbar")
-  const dial = view.getByRole("slider", { name: messages.workspace.viewer.rotate })
+  const dial = view.getByRole("button", { name: messages.workspace.viewer.rotate })
   const zoomIn = view.getByRole("button", { name: messages.workspace.viewer.zoomIn }), zoomOut = view.getByRole("button", { name: messages.workspace.viewer.zoomOut })
   assert.equal(controls.contains(dial), true); assert.equal(controls.contains(zoomIn), true); assert.equal(controls.contains(zoomOut), true)
   assert.equal(surface.contains(controls), false); assert.equal(toolbar.contains(dial), false); assert.equal(toolbar.contains(zoomIn), false)
@@ -2104,8 +2192,8 @@ test("viewer controls: rotation and zoom sit outside the drawing surface and rel
   assert.equal(view.queryByRole("button", { name: messages.workspace.viewer.history.undo }), null)
   assert.equal(view.queryByRole("button", { name: messages.workspace.viewer.history.redo }), null)
   assert.equal(dial.querySelector("svg"), null)
-  fireEvent.keyDown(dial, { key: "ArrowRight" }); fireEvent.keyUp(window, { key: "ArrowRight" }); await frame()
-  assert.equal(dial.getAttribute("aria-valuenow"), "1")
+  fireEvent.keyDown(dial, { key: "." }); fireEvent.keyUp(window, { key: "." }); await frame()
+  assert.equal(dialRotation(dial), "1")
   const rotated = runtime.matrix(view)
   fireEvent.click(zoomIn); await frame()
   assert.notEqual(runtime.matrix(view), rotated)

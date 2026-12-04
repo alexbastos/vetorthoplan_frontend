@@ -1,25 +1,40 @@
 # Feature de Casos
 
+**Salvamento do quadro — 03/12/2026**
+
+Concluir um ajuste é local: `workspace-plan-saving.ts` acumula as alterações de todas
+as ferramentas e o quadro lê `workspacePlan()`, separado da query do plano confirmado.
+Gravar é da imagem, não da ferramenta: `use-workspace-plan-autosave.ts` envia o conjunto,
+com câmera e filtros, em um `workspace-commit`. Resultados oficiais vêm só do backend.
+Calibração e reset mantêm fluxos próprios. Detalhes em `docs/workspace-saving-restructure-plan.md`;
+trechos abaixo sobre autosave por ferramenta são históricos.
+
+**Navegação do painel — 03/12/2026**
+
+O botão Menu na barra superior do visualizador abre Ferramentas e Imagem,
+retomando a última opção usada. O seletor aparece somente nesse menu de
+`CaseWorkspacePanel`; informações do caso e arquivos mantêm seus cabeçalhos e
+acessos laterais. Cada escolha exibe seus próprios controles no mesmo painel;
+calibração continua dentro de Imagem, sem cabeçalho adicional nem reload, e
+reúne espelhamento do raio-x sob o rótulo Orientação, forma e escala, com
+Cancelar/Confirmar logo abaixo. Linha/Círculo usam opções compactas sem ícones
+e o mesmo estilo de Medidas. Inverter cores fica nas opções de Imagem.
+Ferramentas abre diretamente o catálogo.
+O seletor permanece visível durante a rolagem do conteúdo, preserva o foco no
+botão acionado e mantém as regras existentes de disponibilidade e navegação.
+Os títulos de Ferramentas e Imagem ficam disponíveis aos leitores de tela;
+informações e arquivos conservam cabeçalhos visíveis.
+
 **Ajuste visual de 30/11/2026 — controles do quadro**
 
 Dial de rotação maior no canto inferior direito, com ponto branco e zoom `−/+`
 logo abaixo. Barra superior mantém ação de ferramenta/mão, recarregar e fullscreen;
 os botões visíveis de undo/redo foram retirados a pedido do usuário, preservando
 histórico global, atalhos, swipes e recuperação.
-O usuário confirmou Reload como reset completo, substituindo a semântica inicial
-de preservar câmera/drafts. `workspace-plan-reset.ts` coordena o comando estrito
-`plan-reset` pelo writer existente. Após a confirmação, limpa calibração/objetos,
-drafts, seleções, display e histórico, reinicia a câmera, recria Paper e reabre
-o painel de calibração. Erro/incerteza/conflito conserva recuperação; GET confere
-resposta perdida sem replay cego. Objetos bloqueados e regras clínicas continuam
-protegidos. O arquivo original e a identidade da imagem não são removidos.
-
-`docs/backend-plan-reset.md` detalha os inputs vazios, recálculo/invalidação,
-revisão clínica DRAFT sem confirmações antigas, auditoria preservada e aceite
-atômico/CAS. As garantias reais dependem do serviço; não houve escrita remota.
-35 testes distintos aprovados em cinco arquivos (13 novos), TypeScript e ESLint
-dos testes aprovados. Backend sintético: integração remota ainda não homologada.
-Aceite visual pendente; Etapa 12 e persistência remota da câmera não iniciadas.
+**Recarregar (04/12/2026):** segue o código da referência (`reloadIframe`, que reabre o
+quadro com os dados salvos) e não apaga nada. `lib/workspace-reload.ts` salva as
+medidas pendentes, relê o plano e restaura a visualização salva. Se elas não puderem
+ser salvas, o quadro fica como está. O reset completo e o comando `plan-reset` foram removidos.
 
 **Atualização de 30/11/2026 — histórico global, Etapa 11 reaberta**
 
@@ -469,6 +484,11 @@ enquanto estiver na fila ou em processamento, e a lista de imagens é atualizada
 quando termina. O `jobId` permanece no cache em memória ao navegar para o quadro.
 O quadro consulta a lista novamente após refresh, mostra
 os estados reais e permite novo upload em caso existente. A imagem só aparece
+na lista de radiografias após a confirmação de recebimento: sessões em
+`PENDING_UPLOAD` e cancelamentos anteriores ao recebimento ficam fora da
+seleção do quadro. Se só houver essas sessões, Arquivos mostra o estado vazio
+com Adicionar radiografia. Os registros continuam no cache para reconciliação.
+A imagem só aparece
 como conteúdo aprovado quando a lista devolve `READY`. Para uma imagem `READY`
 com `preview_available`, o quadro consulta a prévia temporária pelo BFF e exibe
 o PNG em um viewer de leitura com zoom, pan e tela cheia. A assinatura é renovada
@@ -2006,6 +2026,25 @@ origem, simulação e bloqueio ficam na ajuda universal “?”, com erros e ras
 ainda visíveis. Seleção e Nova osteotomia conservam o fluxo existente, sem
 gravação ao expandir. A regressão acrescentada leva o conjunto a 126 testes;
 E12-13 registra o aceite visual/manual pendente.
+
+### Cena persistente e seleção contextual (Bloco B, 03/12/2026)
+
+Todas as famílias salvas são desenhadas juntas. O menu escolhe o que criar; o
+objeto em foco define alças e painel. `lib/scene-selection.ts` concentra as regras
+e `requestScene`, no workspace, é a entrada das trocas de foco pelo quadro e pelo
+menu. Seleção não é persistida nem gera gravação.
+
+| Comportamento | Evidência na referência | Nosso ponto |
+| --- | --- | --- |
+| Um foco por vez; os demais seguem visíveis | `q7`, `Wy.setHighlighted` | `sceneSelection`, overlays do workspace |
+| Item visível do topo, subindo até o dono (5/15 px) | `dIe` | `PaperMarkerScene.navigationTarget` |
+| Clique no vazio desmarca sem apagar | `dIe` (`tap`) | `clearSceneFocus` |
+| Desenho parcial segura o foco | `disableDeselect` em `q7`/`qc` | `sceneFocusExit` |
+| Fragmento também seleciona pela área | `qc` (raster recortado) | `scenePicks.tplos` |
+
+Adaptações: uma edição de TPLO completa é concluída no acumulador local ao trocar
+o foco; objetos bloqueados podem ser inspecionados; landmarks são um conjunto sem ID.
+Aceite manual pendente.
 
 ### Revisão futura do workspace legado
 

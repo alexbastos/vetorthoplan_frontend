@@ -467,7 +467,7 @@
     "loading": "Loading case workspace...",
     "draft": "Draft",
     "progress": { "label": "Planning steps", "details": "01 Details", "files": "02 Files", "calibrate": "03 Calibrate" },
-    "panel": { "region": "Workspace panel", "navigation": "Workspace areas", "tools": "Tools", "image": "Image", "navigationGroup": "Navigation", "moveImage": "Move image", "calibrationGroup": "Calibration", "openCalibration": "Calibrate image", "scaleReady": "Scale validated for this image.", "scaleChanged": "Calibration changes have not been validated.", "invertColors": "Invert colors" },
+    "panel": { "menu": "Menu", "region": "Workspace panel", "navigation": "Workspace areas", "tools": "Tools", "image": "Image", "navigationGroup": "Navigation", "moveImage": "Move image", "calibrationGroup": "Calibration", "openCalibration": "Calibrate image", "scaleReady": "Scale validated for this image.", "scaleChanged": "Calibration changes have not been validated.", "invertColors": "Invert colors" },
     "missing": { "title": "Case not found", "description": "This case is unavailable in this session. Return to the list to find another case." },
     "error": { "title": "Unable to open the workspace", "description": "Planning is unavailable right now. Please try again shortly." },
     "images": {
@@ -563,7 +563,8 @@
     "imagesUnavailable": { "title": "Radiographs unavailable", "description": "You can review the case details. Radiograph viewing will be available soon." },
     "upload": { "add": "Add files", "invalid": "Select DICOM, JPEG, PNG, PDF, or MP4 files up to 50 MB each.", "success": "Files added to the case", "unavailable": "Upload will be available after server integration.", "error": "Unable to add the files." },
     "imageState": { "processingTitle": "Preparing radiograph", "processingDescription": "The image is being processed. Calibration will be available once the preview is ready.", "unavailableTitle": "Unable to view this radiograph", "dicomDescription": "The DICOM viewer is not available in this version yet. The original file remains linked to the case.", "invalidDescription": "This file could not be decoded as an image. Check the file and try uploading it again." },
-    "viewer": {"history": {"undo": "Undo", "redo": "Redo", "unavailable": "History is currently unavailable.", "pending": "Wait for the current operation.", "uncertain": "Check the save before continuing with history.", "error": "History could not be completed. Your adjustments have been preserved.", "conflict": "The plan changed. Check the save before continuing.", "check": "Check save", "retry": "Try again", "discard": "Close recovery"}, "keyboardHint": "Calibration reference. Arrow keys move by 5 screen pixels; Alt and arrows resize. Release the arrows to finish; Escape cancels.", "region": "Radiograph viewer", "tools": "Viewing tools", "navigationHint": "Drag the background to navigate. Move image also enables navigation over a marking. With the viewer focused, + and − adjust zoom; with no selected marking, arrow keys move the view by 5 screen pixels. Comma and period rotate by 1°; during active TPLO clinical rotation, they adjust the fragment. Release the keys to finish.", "rotationValue": "{degrees}°", "rotateHint": "Drag the dial to rotate the image. Use the arrow keys to adjust by 1°.", "rotate": "Rotate image", "mark": "Mark reference", "pan": "Move image", "zoomOut": "Zoom out", "zoomIn": "Zoom in", "fit": "Fit to screen", "reload": "Reload viewer", "reloadHint": "Restart planning: remove calibration and all markings for this image.", "resetSaving": "Restarting planning…", "resetUncertain": "Check whether planning was reset before continuing.", "resetConflict": "The plan changed. The reset was not confirmed; your adjustments have been preserved.", "resetError": "Planning could not be reset. Your adjustments have been preserved.", "zoomControls": "Zoom controls", "zoomValue": "Zoom: {percent}%", "fullscreen": "Full screen", "exitFullscreen": "Exit full screen", "imageAlt": "Radiograph {name}", "loading": "Loading viewer…", "unavailable": "Unable to open the viewer", "unavailableDescription": "Your adjustments have been preserved. Try again to continue.", "retry": "Try again", "panHint": "Toggle navigation over markings", "markHint": "Drag over the marker to define the reference", "lineEditHint": "Drag an endpoint to adjust or the line to move", "circleEditHint": "Drag an endpoint to resize or the circle to move", "interactionTools": "Interaction tools", "selectAdjust": "Select and adjust", "download": "Download X-ray as JPG", "downloadHint": "Download the displayed view with annotations as JPG", "downloadError": "Could not download the image. Try the download button again.", "visualState": {"unsaved": "Unsaved view changes.", "saving": "Saving view…", "waiting": "Waiting for edits to finish before saving the view.", "incompatible": "Incompatible view state. Saved data will be preserved.", "conflict": "The view changed on the server. Check before saving.", "uncertain": "The view save could not be confirmed.", "error": "Could not save the view.", "save": "Save view", "check": "Check save", "retry": "Try again", "discard": "Use saved view"}},
+    "planReadError": { "title": "The radiograph could not be opened", "description": "Check your connection and try again.", "pending": "Your unsaved changes are kept in this tab and return to the board when it opens." },
+    "viewer": {"planSaving": {"title": "Planning", "unsaved": "Changes not saved yet", "error": "The changes could not be saved. They are still in the viewer.", "conflict": "The plan changed in another session. Your changes are still in the viewer and were not sent.", "uncertain": "The save could not be confirmed. Your changes are still in the viewer.", "check": "Check save", "retry": "Try again", "discard": "Discard changes and use the saved plan"}, "recoveryMenu": "Viewer recovery", "history": {"undo": "Undo", "redo": "Redo", "unavailable": "History is currently unavailable.", "pending": "Wait for the current operation.", "uncertain": "Check the save before continuing with history.", "error": "History could not be completed. Your adjustments have been preserved.", "conflict": "The plan changed. Check the save before continuing.", "check": "Check save", "retry": "Try again", "discard": "Close recovery", "title": "History recovery"}, "keyboardHint": "Calibration reference. Arrow keys move by 5 screen pixels; Alt and arrows resize. Release the arrows to finish; Escape cancels.", "region": "Radiograph viewer", "tools": "Viewing tools", "navigationHint": "Drag the background to navigate. Move image also enables navigation over a marking. With the viewer focused, + and − adjust zoom; with no selected marking, arrow keys move the view by 5 screen pixels. Comma and period rotate by 1°; during active TPLO clinical rotation, they adjust the fragment. Release the keys to finish.", "rotationValue": "{degrees}°", "rotateHint": "Drag the dial to rotate the image. Arrow keys move the image; comma and period rotate by 1°.", "rotate": "Rotate image", "mark": "Mark reference", "pan": "Move image", "zoomOut": "Zoom out", "zoomIn": "Zoom in", "fit": "Fit to screen", "reload": "Reload viewer", "reloadHint": "Reload the board with what is saved.", "reloadErrorTitle": "Board not reloaded", "reloadError": "Your changes have not been saved yet and are still on the board.", "zoomControls": "Zoom controls", "zoomValue": "Zoom: {percent}%", "fullscreen": "Full screen", "exitFullscreen": "Exit full screen", "imageAlt": "Radiograph {name}", "loading": "Loading viewer…", "unavailable": "Unable to open the viewer", "unavailableDescription": "Your adjustments have been preserved. Try again to continue.", "retry": "Try again", "panHint": "Toggle navigation over markings", "markHint": "Drag over the marker to define the reference", "lineEditHint": "Drag an endpoint to adjust or the line to move", "circleEditHint": "Drag an endpoint to resize or the circle to move", "interactionTools": "Interaction tools", "selectAdjust": "Select and adjust", "download": "Download X-ray as JPG", "downloadHint": "Download the displayed view with annotations as JPG", "downloadError": "Could not download the image. Try the download button again.", "visualState": {"unsaved": "Unsaved view changes.", "saving": "Saving view…", "waiting": "Waiting for edits to finish before saving the view.", "incompatible": "Incompatible view state. Saved data will be preserved.", "conflict": "The view changed on the server. Check before saving.", "uncertain": "The view save could not be confirmed.", "error": "Could not save the view.", "save": "Save view", "check": "Check save", "retry": "Try again", "discard": "Use saved view", "title": "Image view", "waitingReasons": {"editing": "Waiting for edits to finish before saving the view.", "offline": "You are offline. The view will be saved when the connection returns.", "recovery": "Resolve the pending operation before saving the view.", "interaction": "Waiting for the current operation to finish before saving the view.", "unavailable": "Saving the view is waiting for the plan to become available."}}, "downloadErrorTitle": "Download failed"},
     "image": {
       "visualNavigationBlocked": "Resolve the view save before leaving.",
       "visualChanges": "View",
@@ -575,7 +576,8 @@
       "calibrate": "Calibrate",
       "calibrationReadError": "Unable to load calibration. Click Calibrate to try again.",
       "recalibrate": "Recalibrate",
-      "mirror": "Mirror image",
+      "mirror": "Mirror X-ray",
+      "orientation": "Orientation",
       "display": "Display",
       "brightness": "Brightness",
       "contrast": "Contrast",
@@ -596,16 +598,28 @@
         "end": "End"
       },
       "distance": {
-        "quadrants": {"choose": "Choose crossing quadrant", "group": "Crossing quadrant between lines {first} and {second}", "option": "Quadrant {quadrant}: {angle}"},
+        "angleLock": {
+          "title": "Lock",
+          "label": "Line angle",
+          "lock": "Lock line angle",
+          "unlock": "Unlock line angle",
+          "hint": "Keeps the line direction when dragging its endpoints and prevents dragging its body. The length remains adjustable."
+        },
+        "quadrants": {"title": "Quadrants", "back": "Back to distance", "label": "Quadrant {quadrant}", "choose": "Choose crossing quadrant", "group": "Crossing quadrant between lines {first} and {second}", "option": "Quadrant {quadrant}: {angle}"},
         "autosave": { "previousConfirmedTitle": "Previous save confirmed", "previousConfirmed": "Your latest adjustments still need to be saved." },
         "title": "Distance",
         "move": "Move line",
-        "list": "Saved distances",
+      "list": "Saved measurements",
         "defaultName": "Distance {index}",
-        "new": "New distance",
+        "placement": {
+          "externalTitle": "The line extends beyond the image",
+          "externalDescription": "This view places endpoints outside the image, which cannot be saved yet. Zoom in or center the view and request another line. No measurement was created.",
+          "externalRepositionDescription": "This view places endpoints outside the image, which cannot be saved yet. Zoom in or center the view and try positioning again. The current measurement was preserved."
+        },
+      "new": "New measurement",
         "newTip": "Adds a line ready to adjust.",
         "comparison": "Angle between lines",
-        "comparisonLabel": "Angles",
+      "comparisonLabel": "Crossings",
         "lineLabel": "Line {index}",
         "comparisonPair": "L{first} × L{second}",
         "comparisonPairName": "Angle between lines {first} and {second}",
@@ -626,9 +640,9 @@
           "measureModes": { "length": "Length", "radius": "Radius", "diameter": "Diameter" },
           "measureSymbols": { "length": "L", "radius": "R", "diameter": "⌀" },
           "measureModeTips": {
-            "length": "Shows the length between the two endpoints of the saved line.",
-            "radius": "Uses the start point as the center and the saved line as the circle radius.",
-            "diameter": "Uses the saved line as the diameter, with the circle centered at its midpoint."
+        "length": "Shows the length between the two endpoints.",
+        "radius": "Uses the start point as the center and the segment as the circle radius.",
+        "diameter": "Uses the segment as the diameter, with the circle centered at its midpoint."
           },
         "editActions": "Confirm or discard distance changes",
         "controlTips": {
@@ -1122,7 +1136,7 @@
           "valuesHelp": "About the osteotomy values",
           "valuesHint": "≈ indicates a local preview. After saving, values come from the confirmed plan result.",
           "adjustHelp": "About adjusting the cut",
-          "cutDiameter": "Diameter (mm)",
+          "cutRadius": "Radius (mm)",
           "placeHint": "Click or tap the image."
         },
         "entry": {
@@ -1142,7 +1156,7 @@
           "error": "Deletion was not confirmed. Check the saved plan before continuing."
         },
         "geometry": {
-          "values": "Measurements", "diameter": "Diameter", "details": "Measurement details", "radius": "Cut radius: {value}", "revision": "Saved revision: {revision}",
+          "values": "Measurements", "details": "Measurement details", "radius": "Radius", "revision": "Saved revision: {revision}",
           "actions": "Confirm TPLO edits", "save": "Save osteotomy", "update": "Update osteotomy", "discard": "Discard draft", "cancel": "Cancel changes", "loadSaved": "Discard and load saved",
           "saveTip": "Saves only this osteotomy geometry. Without an outline, simulation will remain pending.", "cancelTip": "Discards these edits and restores the saved geometry when available.",
           "partial": "Finish or cancel the outline being edited before saving. Partial points will remain in the draft.",
@@ -1152,7 +1166,7 @@
           "title": "Plan parameters", "global": "These parameters belong to the image, independently of the selected osteotomy.",
           "laterality": "Clinical side", "projection": "Projection", "chooseSide": "Select the side",
           "options": { "LEFT": "Left", "RIGHT": "Right", "UNKNOWN": "Unspecified", "MEDIOLATERAL": "Mediolateral", "CRANIOCAUDAL": "Craniocaudal" },
-          "blade_diameter_mm": "Table blade (mm)", "blade_diameter_mmHelp": "About the table blade", "blade_diameter_mmTip": "One plan value, greater than 0 and up to 100 mm. It does not change cut diameters. Clearing removes the saved value.",
+          "blade_diameter_mm": "Table blade (mm)", "blade_diameter_mmHelp": "About the table blade", "blade_diameter_mmTip": "One plan value, greater than 0 and up to 100 mm. It does not change cut sizes. Clearing removes the saved value.",
           "current_slope_degrees": "Current slope (°)", "current_slope_degreesHelp": "About the current slope", "current_slope_degreesTip": "Optional input from 0° to 90°. The query uses the official TPA from the landmarks without automatically replacing this field.",
           "target_slope_degrees": "Target slope (°)", "target_slope_degreesHelp": "About the target slope", "target_slope_degreesTip": "Optional input from 0° to 90°. Leaving it blank lets the backend use the table target when available. It does not set the osteotomy rotation.",
           "invalid": "Select the side and review the values: slopes from 0° to 90° and blade greater than 0, up to 100 mm. Numeric fields are optional.",
@@ -1171,7 +1185,15 @@
           "unavailable": { "missing": "Correction is not yet available in the saved plan.", "unverified": "Saved result not verified.", "outdated": "Result does not agree with the saved inputs.", "invalid": "Saved result is incomplete or invalid." },
           "states": { "CALCULATED": "Correction calculated by the backend.", "LANDMARKS_REQUIRED": "Anatomical references required.", "BLADE_DIAMETER_REQUIRED": "Table blade required.", "ROTATION_TABLE_NOT_CONFIGURED": "Rotation table not configured.", "EXACT_TABLE_MATCH_REQUIRED": "Exact table match required.", "TARGET_SLOPE_MISMATCH": "Target slope differs from the table.", "TARGET_SLOPE_REQUIRED": "Target slope required." }
         },
-        "title": "TPLO simulation",
+        "title": "Saw blade",
+        "saw": {
+          "new": "New saw blade",
+          "radius": "Blade radius",
+          "cut": "Start cutting",
+          "cutTip": "Opens the fragment outline drawing.",
+          "outside": "This size does not fit in the image. Move the blade and try again.",
+          "keyboardHint": "Drag the center to move, the handle to turn and the ends to open the arc. Arrow keys move the blade by 5 screen pixels. Release the keys to finish; Esc cancels."
+        },
         "simulation": {
           "rotation": "Rotation",
           "rotationInput": "Fragment rotation (°)",
@@ -1234,10 +1256,10 @@
           "adjust": "Adjust",
           "centerTip": "Moves the center and edge together, keeping the cut size. The fragment stays at its origin.",
           "edgeTip": "Adjusts the cut radius, keeping the chosen center.",
-          "diameter": "Cut diameter (mm)",
-          "diameterHelp": "Cut diameter help",
-          "diameterTip": "Sets the cut size, keeping the center and edge direction. This is not a blade recommendation.",
-          "applyDiameter": "Apply cut diameter",
+          "radius": "Cut radius (mm)",
+          "radiusHelp": "Cut radius help",
+          "radiusTip": "Sets the cut size, keeping the center and edge direction. This is not a blade recommendation.",
+          "applyRadius": "Apply cut radius",
           "fragmentMissing": "Cut defined. Simulation still needs a fragment.",
           "cancel": "Discard changes",
           "cancelTip": "Discards this draft and keeps the saved osteotomy."
@@ -1276,8 +1298,8 @@
           "adjustHint": "Drag the cut or its points. Arrow keys adjust the target by 5 screen pixels. Esc cancels the gesture.",
           "keyboardHint": "Use 1 for the group, 2 for the center, 3 for the edge and 4 for the fragment. Arrow keys move the target by 5 screen pixels. Release the arrows to commit; Esc cancels.",
           "pickHint": "Click or tap an osteotomy to select it.",
-          "diameterInvalid": "Enter a valid diameter with a confirmed scale.",
-          "diameterOutside": "This diameter does not fit in the chosen direction. Adjust the center or edge direction."
+          "radiusInvalid": "Enter a valid radius with a confirmed scale.",
+          "radiusOutside": "This radius does not fit in the chosen direction. Adjust the center or edge direction."
         },
         "finishEditingTitle": "TPLO changes are pending",
         "finishEditingDescription": "Save or discard the TPLO changes before starting another tool.",
@@ -1319,6 +1341,7 @@
         "navigationBlockedDescription": "Finish or check the current operation before leaving this image.",
       "planning": "Planning",
       "catalog": {
+        "linearMeasure": "Linear measurement",
         "angle": "Angle",
         "circle": "Circle",
         "additional": "Additional measurements",
@@ -1387,9 +1410,9 @@
       "modifiedAssessment": "Criteria or notes changed"
     },
     "calibration": {
-      "actions": { "save": "Save", "update": "Update" },
+      "actions": { "save": "Confirm", "update": "Confirm" },
       "cancelEditing": "Cancel",
-      "introduction": { "title": "Image calibration", "description": "Place the line or circle over a reference of known size in the radiograph, then enter its actual measurement.", "recalibrationDescription": "Adjust the reference and check its actual measurement. Saving will replace the current scale. Review any measurements and planning results that depend on this scale.", "confirm": "Ok" },
+      "introduction": { "title": "Image calibration", "description": "Scale the line to your marker.", "recalibrationDescription": "Scale the line to your marker. Cuts in this image will be lost.", "confirm": "Ok" },
       "step": "Step 03 · Image",
         "title": "Calibrate image", "backToImage": "Back to image options",
       "description": "Define a known reference to convert pixels to millimeters for this image.",
@@ -1402,14 +1425,14 @@
         "presetTitle": "Scale (cm)", "rulerLabel": "Marker size in centimeters", "scaleUnset": "—", "otherSize": "Other value", "useRuler": "Use ruler", "chooseMarkerSize": "Select the scale and mark the reference on the image.", "drawSizedLine": "Mark {size} cm of the reference on the image.", "drawSizedCircle": "Fit the circle to the {size} cm diameter marker.",
         "referenceTitle": "Actual size", "referenceLabel": "Other size", "referencePlaceholder": "E.g. 2.5", "referenceHelp": "Enter the actual line length or circle diameter in millimeters.", "invalidScale": "Review the marker and the entered measurement.",
       "scaleTitle": "Image scale", "scalePreview": "Calculated preview", "savedScale": "Saved scale", "pendingScale": "Mark and enter the size to calculate", "rowScale": "Vertical: {value} mm/px", "dicomEvidence": "This DICOM contains scale data that requires review before clinical use.",
-      "save": "Validate calibration", "update": "Update calibration", "reset": "Discard edits", "unsavedMarker": "Marker changed", "saved": "Calibration saved for this radiograph", "savedTitle": "Calibration saved", "savedDescription": "The scale was applied to this radiograph.", "conflict": "The calibration changed in another session. Reopen the case before saving.", "conflictTitle": "Calibration changed in another session", "conflictDescription": "Your edits were kept. Reopen the case to load the latest version before saving.", "unavailable": "Saving will be available after server integration.", "unavailableTitle": "Calibration saving unavailable", "unavailableDescription": "Server integration does not support saving this calibration yet.", "saveError": "Unable to save the calibration.", "saveErrorTitle": "Calibration not saved", "saveErrorDescription": "Your edits were kept. Try again.",
+      "save": "Validate calibration", "update": "Confirm calibration", "reset": "Discard edits", "unsavedMarker": "Marker changed", "saved": "Calibration saved for this radiograph", "savedTitle": "Calibration applied", "savedDescription": "The measurements in this radiograph use the new scale.", "conflict": "The calibration changed in another session. Reopen the case before saving.", "conflictTitle": "Calibration changed in another session", "conflictDescription": "Your edits were kept. Reopen the case to load the latest version before saving.", "unavailable": "Saving will be available after server integration.", "unavailableTitle": "Calibration saving unavailable", "unavailableDescription": "Server integration does not support saving this calibration yet.", "saveError": "Unable to save the calibration.", "saveErrorTitle": "Calibration not applied", "saveErrorDescription": "Your edits were kept. Try again.",
       "remote": {
         "otherEdit": "Finish or discard the quality assessment before adjusting calibration.",
         "states": { "uncalibrated": "Image not calibrated", "editing": "Unsaved edits", "saved": "Calibration saved" },
         "loading": "Loading calibration...", "length": "Actual length", "diameter": "Actual diameter", "unit": "Measurement unit",
         "limit": "Use a measurement greater than zero, up to 1,000 cm (10,000 mm).", "help": "How to adjust",
         "about": "About calibration", "sizeHelpLabel": "About the actual size", "sizeHelp": "Select the known reference length or diameter on the ruler. For an exact size or a value outside 0 to 10 cm, use Other value and choose mm or cm.",
-        "place": "Place reference", "reposition": "Reposition reference", "save": "Save calibration",
+        "place": "Place reference", "reposition": "Reposition reference", "save": "Confirm calibration",
         "linePlacementRequired": "Both endpoints must fit inside the image to use Line. Move the circle by its body and try again; its current diameter has been preserved. If it cannot fit, adjust the reference explicitly.",
         "keyboard": "In the viewer: arrow keys move; Alt + arrows resize; Shift increases the step. Esc switches to moving the image.",
         "saving": "Saving calibration...", "checking": "Checking calibration...", "check": "Check save", "retry": "Try again",

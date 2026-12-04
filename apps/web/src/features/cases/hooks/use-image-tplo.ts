@@ -1,33 +1,35 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useRef } from "react"
 
 import { calibrationGeometryIssue } from "../lib/calibration-editor"
 import { hasConfirmedImageScale } from "../lib/calibration-product-state"
-import { isCalibrationSaveLocked, isPlanImageDeleted, type ImagePlanSaveState } from "../lib/calibration-save-state"
+import { isPlanImageDeleted, type ImagePlanSaveState } from "../lib/calibration-save-state"
 import { isCaseDeletionLocked } from "../lib/case-deletion"
 import { IDLE_DELETION, type ImageDeletionState } from "../lib/image-deletion"
+import { initialSaw } from "../lib/crescentic-saw"
+import type { DistancePlacementReader } from "../lib/distance-creation-placement"
 import { closeOtherCleanMeasurementEditor, hasOtherImagePlanDraft } from "../lib/image-plan-draft"
 import { imagePlanQueryOptions } from "../lib/image-plan-query-options"
-import { isImagePlanSaveInFlight, requestPlanEditSave } from "../lib/image-plan-saving"
-import { tploDraftHasChanges, tploDraftMatchesCommand } from "../lib/tplo-draft"
+import { blocksPlanEditing, isPlanEditingLocked, workspacePlan } from "../lib/workspace-plan-draft"
+import { concludePlanEdit } from "../lib/workspace-plan-saving"
+import { tploDraftHasChanges } from "../lib/tplo-draft"
 import { DEFAULT_TPLO_EDITOR_UI, changeTploFragment, changeTploGeometry, changeTploOrigin, changeTploParameters, changeTploRotation,
   nextTploLabel, placeTploPoint, tploEditorCommand, tploEditorFromCommand, tploEditorFromPlan, tploEditorGeometry, tploEditorOrigin, tploObject,
   tploPlacementStep, type TploCutGeometry, type TploEditor, type TploEditorUi, type TploGeometryEditor, type TploPlacementStep } from "../lib/tplo-editor"
-import { hasUniquePlanObjectIds, isTploCommand, SaveTploSchema, type SaveTploInput } from "../schemas/image-plan-command.schema"
+import { hasUniquePlanObjectIds, SaveTploSchema, type SaveTploInput } from "../schemas/image-plan-command.schema"
 import { PlanTploInputSchema, type ImagePlan } from "../schemas/image-plan.schema"
 import type { CaseImage } from "../types/case-image"
 import type { ImagePoint } from "../types/case-workspace"
-import { tploInNormalized, tploInPixels, tploWithDiameter, type TploGeometry, type TploDiameterResult } from "../lib/tplo-geometry"
+import { tploInNormalized, tploInPixels, tploWithRadius, type TploGeometry, type TploRadiusResult } from "../lib/tplo-geometry"
 import type { TploAdjustmentTarget } from "../lib/tplo-interaction"
 import { tploParameterPatch, type TploParameterFields } from "../lib/tplo-parameters"
 import { beginTploFragment, appendTploFragmentPoint, undoTploFragmentPoint, finishTploFragment, cancelTploFragment,
   insertTploFragmentVertex, removeTploFragmentVertex, clearTploFragment } from "../lib/tplo-fragment-editor"
 import { casesQueryKeys as keys } from "./cases-query-keys"
 import { useOtherImagePlanDraft } from "./use-image-plan-drafts"
-import { useTploSaveRecovery } from "./use-tplo-save-recovery"
-import { useWorkspaceCacheValue, useWorkspaceDraft } from "./use-workspace-draft"
+import { useWorkspaceCacheValue, useWorkspaceDraft, useWorkspacePlan, useWorkspaceSnapshot } from "./use-workspace-draft"
 
 const deletionActive = (phase?: string) => ["deleting", "checking", "uncertain", "deleted"].includes(phase ?? "idle")
 type TploDeleteCommand = Extract<SaveTploInput, { kind: "tplo-delete" }>
@@ -41,7 +43,7 @@ const targetUi = (target: TploAdjustmentTarget): Partial<TploEditorUi> => ({
 })
 
 function useImageTplo(image: CaseImage, ready: boolean, caseLocked: boolean, options: {
-  active: boolean; toolActive: boolean; calibrationEditing: boolean
+  active: boolean; toolActive: boolean; calibrationEditing: boolean; readPlacementView?: DistancePlacementReader
 }) {
   const client = useQueryClient()
   const identity = { caseId: image.caseId, imageId: image.id }
@@ -49,30 +51,28 @@ function useImageTplo(image: CaseImage, ready: boolean, caseLocked: boolean, opt
   const uiKey = keys.imageTploEditorUi(image.caseId, image.id)
   const draft = useWorkspaceDraft<TploEditor>("image-tplo-draft", image.caseId, image.id)
   const ui = useWorkspaceCacheValue<TploEditorUi>("image-tplo-editor-ui", image.caseId, image.id) ?? DEFAULT_TPLO_EDITOR_UI
-  const captured = useTploSaveRecovery(image, caseLocked)
   const deletion = useQuery<ImageDeletionState>({ queryKey: keys.imageDeletion(image.caseId, image.id), queryFn: async () => IDLE_DELETION,
     enabled: false, initialData: IDLE_DELETION, gcTime: Infinity }).data
   const deleting = caseLocked || deletionActive(deletion.phase)
   const available = ready && image.status === "READY" && !deleting && !options.calibrationEditing
   const planQuery = useQuery(imagePlanQueryOptions(client, identity, { enabled: options.active && image.status === "READY" && !deleting }))
-  const plan = planQuery.data
+  const plan = useWorkspacePlan(image.caseId, image.id)
+  const planReceipt = useWorkspaceSnapshot<ImagePlanSaveState>("image-plan-save", image.caseId, image.id) ?? undefined
   const draftQuery = client.getQueryCache().find({ queryKey: draftKey, exact: true })
   const planCacheQuery = client.getQueryCache().find({ queryKey: planKey, exact: true })
   const uiQuery = client.getQueryCache().find({ queryKey: uiKey, exact: true })
-  const receiptQuery = client.getQueryCache().find({ queryKey: keys.imagePlanSave(image.caseId, image.id), exact: true })
   const geometryContext = geometryContextOf(image)
-  const context = { client, ...identity, draftQuery, planCacheQuery, uiQuery, receiptQuery, available, active: options.active, toolActive: options.toolActive, geometryContext }
+  const context = { client, ...identity, draftQuery, planCacheQuery, uiQuery, available, active: options.active, toolActive: options.toolActive, geometryContext }
   const scope = useRef({ ...context, generation: 0 })
   if (Object.entries(context).some(([key, value]) => scope.current[key as keyof typeof context] !== value)) {
     scope.current = { ...context, generation: scope.current.generation + 1 }
   }
   const generation = scope.current.generation
-  const mounted = useRef(false), submitting = useRef(false)
+  const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const otherIntent = useOtherImagePlanDraft(image.caseId, image.id, "tplo")
-  const editor = draft ?? (captured.active && captured.command ? tploEditorFromCommand(captured.command) : null)
-  const save = useMutation({ mutationFn: (input: SaveTploInput) => requestPlanEditSave(client, identity, input), retry: false })
-  const locked = save.isPending || captured.pending || isCalibrationSaveLocked(client, image.caseId, image.id)
+  const editor = draft
+  const locked = blocksPlanEditing(planReceipt)
   const hasChanges = Boolean(editor && tploDraftHasChanges(editor, plan))
   const needsRebase = Boolean(editor && plan && editor.baseRevision !== plan.revision)
   const issue = validDimensions(image) ? calibrationGeometryIssue(image) : "dimensions"
@@ -82,12 +82,12 @@ function useImageTplo(image: CaseImage, ready: boolean, caseLocked: boolean, opt
     && Boolean(plan && plan.imageId.toLowerCase() === image.id.toLowerCase())
   const target = editor && "id" in editor && editor.kind !== "tplo-create" && plan ? tploObject(plan, editor.id) : null
   const targetEditable = !editor || editor.kind === "tplo-create" || editor.kind === "tplo-parameters-set" || Boolean(target && !target.locked)
-  const canSelect = canAccess && !captured.active && !needsRebase && uniqueIds
-  const canOpen = canAccess && !captured.active
-  const canEdit = canAccess && !captured.active && !needsRebase && options.toolActive && targetEditable
+  const canSelect = canAccess && !needsRebase && uniqueIds
+  const canOpen = canAccess
+  const canEdit = canAccess && !needsRebase && options.toolActive && targetEditable
     && (editor?.kind === "tplo-parameters-set" || uniqueIds && geometryEligible) && editor?.kind !== "tplo-delete"
   const input = editor && plan ? tploEditorCommand(editor, plan) : null
-  const canSave = canAccess && !captured.active && !needsRebase && options.toolActive && targetEditable && hasChanges && Boolean(input)
+  const canSave = canAccess && !needsRebase && options.toolActive && targetEditable && hasChanges && Boolean(input)
     && (editor?.kind === "tplo-parameters-set" || uniqueIds && (editor?.kind === "tplo-delete" || geometryEligible))
   const selectedId = editor && "id" in editor ? editor.id : ui.selectedId && plan ? tploObject(plan, ui.selectedId)?.id ?? null : null
   const geometry = editor ? tploEditorGeometry(editor) : null
@@ -99,34 +99,23 @@ function useImageTplo(image: CaseImage, ready: boolean, caseLocked: boolean, opt
       && Boolean(draftQuery && client.getQueryCache().find({ queryKey: draftKey, exact: true }) === draftQuery)
       && Boolean(planCacheQuery && client.getQueryCache().find({ queryKey: planKey, exact: true }) === planCacheQuery)
       && Boolean(uiQuery && client.getQueryCache().find({ queryKey: uiKey, exact: true }) === uiQuery)
-      && Boolean(receiptQuery && client.getQueryCache().find({ queryKey: keys.imagePlanSave(image.caseId, image.id), exact: true }) === receiptQuery)
       && !isPlanImageDeleted(client, identity) && !isCaseDeletionLocked(client, image.caseId)
       && !deletionActive(client.getQueryData<ImageDeletionState>(keys.imageDeletion(image.caseId, image.id))?.phase)
   }
-  function currentEditor(): TploEditor | null {
-    const current = client.getQueryData<TploEditor | null>(draftKey)
-    if (current) return current
-    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
-    return receipt && isTploCommand(receipt.edit) && receipt.phase !== "idle" && receipt.phase !== "saved" ? tploEditorFromCommand(receipt.edit) : null
-  }
+  const currentEditor = () => client.getQueryData<TploEditor | null>(draftKey) ?? null
   function sameEditorSnapshot(active: TploEditor | null) {
-    const currentDraft = client.getQueryData<TploEditor | null>(draftKey)
-    if (currentDraft || draft) return currentDraft === draft
-    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
-    return active ? Boolean(captured.active && captured.command === receipt?.edit && tploDraftMatchesCommand(active, captured.command)) : editor === null
+    return active === (draft ?? null)
   }
   function editableNow(requireGeometry: boolean, requireObjectIds = true): ImagePlan | null {
-    const current = client.getQueryData<ImagePlan>(planKey)
-    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
+    const current = workspacePlan(client, image.caseId, image.id)
     const cachedImage = client.getQueryData<CaseImage[]>(keys.images(image.caseId))?.find(item => item.id === image.id)
-    return live() && canAccess && !submitting.current && current && current.revision === plan?.revision
+    return live() && canAccess && current && current.revision === plan?.revision
       && current.imageId.toLowerCase() === image.id.toLowerCase() && (!requireObjectIds || hasUniquePlanObjectIds(current.document))
       && (!requireGeometry || geometryEligible && hasConfirmedImageScale(current, image.id)
         && (!cachedImage || validDimensions(cachedImage) && !calibrationGeometryIssue(cachedImage) && geometryContextOf(cachedImage) === geometryContext))
       && (!cachedImage || cachedImage.status === "READY")
-      && !isImagePlanSaveInFlight(client, identity) && !isCalibrationSaveLocked(client, image.caseId, image.id)
+      && !isPlanEditingLocked(client, image.caseId, image.id)
       && !hasOtherImagePlanDraft(client, image.caseId, image.id, "tplo")
-      && (!receipt || receipt.phase === "idle" || receipt.phase === "saved")
       && client.getQueryState(planKey)?.status !== "error" && client.getQueryState(planKey)?.fetchStatus !== "fetching" ? current : null
   }
   function store(next: TploEditor | null, view?: Partial<TploEditorUi>) {
@@ -157,11 +146,30 @@ function useImageTplo(image: CaseImage, ready: boolean, caseLocked: boolean, opt
     const candidate = typeof name === "function" ? nextTploLabel(current.document.objects, name) : name
     if (typeof name === "function" && candidate === null) return false
     const label = PlanTploInputSchema.shape.label.safeParse(candidate)
-    if (!label.success || !closeOtherCleanMeasurementEditor(client, image.caseId, image.id, "tplo")) return false
-    const id = crypto.randomUUID()
-    store({ kind: "tplo-create", id, baseRevision: current.revision, label: label.data ?? null, rotation_degrees: 0, fragment: null, fragmentComplete: true },
-      { selectedId: id, activePoint: "center", activeVertex: null, area: "body", comparison: "original" })
+    const bounds = options.readPlacementView?.()?.bounds, scale = current.document.calibration?.result?.mm_per_pixel
+    if (!label.success || !bounds || !scale || !image.widthPx || !image.heightPx) return false
+    const dimensions = { widthPx: image.widthPx, heightPx: image.heightPx }
+    const saw = initialSaw({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }, scale, dimensions)
+    if (!saw || !closeOtherCleanMeasurementEditor(client, image.caseId, image.id, "tplo")) return false
+    const { center, edge } = tploInNormalized({ ...saw, fragment: null }, dimensions)
+    return concludeSaw({ kind: "tplo-create", id: crypto.randomUUID(), baseRevision: current.revision, label: label.data ?? null,
+      center, edge, rotation_degrees: 0, fragment: null })
+  }
+  /** An uncut blade has no confirmation step: each edit joins the local changes and the blade stays open. */
+  function concludeSaw(input: SaveTploInput): boolean {
+    const parsed = SaveTploSchema.safeParse(input)
+    if (!parsed.success || parsed.data.kind !== "tplo-create" && parsed.data.kind !== "tplo-update"
+      || concludePlanEdit(client, identity, geometryContext, parsed.data).phase !== "saved") return false
+    const saved = workspacePlan(client, image.caseId, image.id), id = parsed.data.id
+    store(saved ? tploEditorFromPlan(saved, id) : null, { selectedId: id, activePoint: null, activeVertex: null, area: "body", comparison: "original" })
     return true
+  }
+  function changeSaw(value: TploCutGeometry, id: string): boolean {
+    const current = editableNow(true), active = currentEditor()
+    if (!canEdit || !current || active?.kind !== "tplo-update" || active.fragment || active.id.toLowerCase() !== id.toLowerCase()
+      || !sameEditorSnapshot(active) || active.baseRevision !== current.revision || !tploObject(current, id) || tploObject(current, id)?.locked) return false
+    const next = changeTploGeometry(active, value), input = next && tploEditorCommand(next, current)
+    return Boolean(input && concludeSaw(input))
   }
   function beginExisting(id: string, kind: "tplo-update" | "tplo-delete", expectedRevision?: number, comparison: TploEditorUi["comparison"] = "original"): boolean {
     const current = editableNow(kind === "tplo-update"), active = currentEditor()
@@ -251,37 +259,25 @@ function useImageTplo(image: CaseImage, ready: boolean, caseLocked: boolean, opt
     }
     return tploEditorCommand(active, current)
   }
-  function closeCleanEditor(): boolean {
+  /** Moving the focus to another object keeps the composition on screen. */
+  function closeCleanEditor({ keepComposition = false } = {}): boolean {
     if (!live()) return false
-    const active = currentEditor(), current = client.getQueryData<ImagePlan>(planKey)
+    const active = currentEditor(), current = workspacePlan(client, image.caseId, image.id)
     if (!sameEditorSnapshot(active)) return false
     if (!active) return true
-    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
-    if (submitting.current || isImagePlanSaveInFlight(client, identity) || isCalibrationSaveLocked(client, image.caseId, image.id)
-      || receipt && isTploCommand(receipt.edit) && receipt.phase !== "idle" && receipt.phase !== "saved" || tploDraftHasChanges(active, current)) return false
-    store(null, { activePoint: null, activeVertex: null, area: "body", comparison: "original" })
+    if (isPlanEditingLocked(client, image.caseId, image.id) || tploDraftHasChanges(active, current)) return false
+    store(null, { activePoint: null, activeVertex: null, area: "body", ...(keepComposition ? { rotationActive: false } : { comparison: "original" as const }) })
     return true
   }
   function discard(): boolean {
-    if (!live() || submitting.current || isImagePlanSaveInFlight(client, identity) || isCalibrationSaveLocked(client, image.caseId, image.id)) return false
+    if (!live() || isPlanEditingLocked(client, image.caseId, image.id)) return false
     const active = currentEditor()
-    const beforeDraft = client.getQueryData<TploEditor | null>(draftKey)
     if (!sameEditorSnapshot(active)) return false
-    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
-    const own = receipt && isTploCommand(receipt.edit) && receipt.phase !== "idle" && receipt.phase !== "saved" ? receipt.edit : null
-    if (own && (captured.command !== own || !captured.discard())) return false
-    const remaining = client.getQueryData<TploEditor | null>(draftKey)
-    if (remaining && remaining !== beforeDraft) return false
     if (active) store(null, { activePoint: null, activeVertex: null, area: "body", comparison: "original" })
     return true
   }
-  function discardRecovery(): boolean {
-    if (!live() || !captured.discard()) return false
-    scope.current.generation += 1
-    return true
-  }
   async function submit(expectedDeletion?: TploDeleteCommand): Promise<ImagePlanSaveState | null> {
-    if (!live() || submitting.current) return null
+    if (!live()) return null
     const current = expectedDeletion ? editableNow(false) : null
     const parsed = expectedDeletion ? SaveTploSchema.safeParse(expectedDeletion) : null
     const active = currentEditor()
@@ -290,41 +286,34 @@ function useImageTplo(image: CaseImage, ready: boolean, caseLocked: boolean, opt
       && current && current.revision === parsed.data.baseRevision && target && !target.locked
       && active?.kind === "tplo-delete" && JSON.stringify(tploEditorCommand(active, current)) === JSON.stringify(parsed.data) ? parsed.data : null : command()
     if (!value) return null
-    submitting.current = true
-    try {
-      const result = await save.mutateAsync(value)
-      return live() ? result : { phase: "error", code: "CLINICAL_CONTEXT_CHANGED" }
-    } finally { submitting.current = false }
-  }
-  async function checkSave() {
-    if (!live()) return
-    const result = await captured.check()
-    return live() ? result : { phase: "error" as const, code: "CLINICAL_CONTEXT_CHANGED" }
+    const result = concludePlanEdit(client, identity, geometryContext, value)
+    if (result.phase === "saved") client.setQueryData(draftKey, null)
+    return result
   }
   function refreshRead() {
-    if (!live() || !canRetryRead || submitting.current || isCalibrationSaveLocked(client, image.caseId, image.id)
-      || isImagePlanSaveInFlight(client, identity) || hasOtherImagePlanDraft(client, image.caseId, image.id, "tplo")
+    if (!live() || !canRetryRead || isPlanEditingLocked(client, image.caseId, image.id) || hasOtherImagePlanDraft(client, image.caseId, image.id, "tplo")
       || client.getQueryState(planKey)?.fetchStatus === "fetching") return
     return planQuery.refetch()
   }
 
-  function setCutDiameter(diameterMm: number, id: string): TploDiameterResult["status"] {
+  function setCutRadius(radiusMm: number, id: string): TploRadiusResult["status"] {
     const current = editableNow(true), active = currentEditor()
     const origin = active && tploEditorOrigin(active)
     const scale = current?.document.calibration?.result?.mm_per_pixel
     if (!canEdit || !current || !active || !("id" in active) || active.id.toLowerCase() !== id.toLowerCase()
       || !origin || !scale || !image.widthPx || !image.heightPx || !sameEditorSnapshot(active)) return "invalid"
     const dimensions = { widthPx: image.widthPx, heightPx: image.heightPx }
-    const result = tploWithDiameter(tploInPixels(origin, dimensions), diameterMm, scale, dimensions)
+    const result = tploWithRadius(tploInPixels(origin, dimensions), radiusMm, scale, dimensions)
     if (result.status !== "available") return result.status
     const next = tploInNormalized(result.geometry, dimensions, origin)
     if (JSON.stringify(next) === JSON.stringify(origin)) return "available"
-    return update(editor => changeTploOrigin(editor, next), id, { comparison: "original" }) ? "available" : "invalid"
+    const changed = origin.fragment ? update(editor => changeTploOrigin(editor, next), id, { comparison: "original" }) : changeSaw(next, id)
+    return changed ? "available" : "invalid"
   }
 
   return { planQuery, plan, editor, ui, selectedId, geometry, originGeometry: editor ? tploEditorOrigin(editor) : null, contextGeneration: generation,
     placement: editor ? tploPlacementStep(editor) : null, complete: Boolean(input), hasChanges, needsRebase,
-    receipt: captured.receipt, recovery: { ...captured, check: checkSave, discard: discardRecovery }, locked, deleting, otherIntent, issue,
+    locked, deleting, otherIntent, issue,
     canOpen, canSelect, canEdit, canSave, canRetryRead, canCreate: canOpen && uniqueIds && geometryEligible && !hasChanges && Boolean(plan && plan.document.objects.length < 500),
     // References are read-only but must share the editor's live cache/receipt
     // guards, including the gap before cache notifications trigger a render.
@@ -338,7 +327,7 @@ function useImageTplo(image: CaseImage, ready: boolean, caseLocked: boolean, opt
     changeOrigin: (value: TploGeometry, id: string, target?: TploAdjustmentTarget) => update(active => changeTploOrigin(active, value), id,
       target ? targetUi(target) : { comparison: "original" }),
     selectTarget: (target: TploAdjustmentTarget) => changeUi(targetUi(target)),
-    setCutDiameter,
+    setCutRadius, changeSaw,
     beginFragment: (id: string) => update(beginTploFragment, id, { activeVertex: null, activePoint: null, area: "fragment", comparison: "original" }),
     appendFragmentPoint: (point: ImagePoint, count: number, id: string) => update(active => appendTploFragmentPoint(active, point, count), id,
       { activeVertex: null, activePoint: null, area: "fragment", comparison: "original" }),
@@ -364,7 +353,7 @@ function useImageTplo(image: CaseImage, ready: boolean, caseLocked: boolean, opt
     selectVertex: (index: number | null) => changeUi({ activeVertex: index, activePoint: null, area: "body", comparison: "original" }),
     setDetailsExpanded: (expanded: boolean) => changeUi({ detailsExpanded: expanded }),
     setComparison: (comparison: TploEditorUi["comparison"]) => changeUi({ comparison, activePoint: null, activeVertex: null }),
-    command, closeCleanEditor, discard, save, submit, refreshRead }
+    command, closeCleanEditor, discard, submit, refreshRead }
 }
 
 export { useImageTplo }

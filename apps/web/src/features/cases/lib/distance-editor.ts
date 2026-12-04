@@ -7,18 +7,12 @@ import { lineQuadPatchMatches, type SelectedQuad } from "./line-quadrants"
 
 type DistanceGeometry = { start: z.infer<typeof PlanPointSchema>; end: z.infer<typeof PlanPointSchema> }
 // referenceId belongs to the draft. The save command carries only the new line.
-// Local scheduling metadata only. Never part of the API command or persisted storage.
-type DistanceAutosave = { sequence: number; dueAt: number; paused?: boolean }
 type DistanceEditor = (
   | { kind: "distance-create"; baseRevision: number; id: string; label: string | null; geometry: DistanceGeometry | null;
-      referenceId?: string; untouched?: boolean }
+      referenceId?: string }
   | { kind: "distance-update"; baseRevision: number; id: string; geometry: DistanceGeometry }
   | { kind: "distance-delete"; baseRevision: number; id: string }
-) & { autosave?: DistanceAutosave; sessionId?: string; localSequence?: number; selectedQuads?: SelectedQuad[] }
-
-function centeredDistanceGeometry(): DistanceGeometry {
-  return { start: { x: 0.5, y: 0.3 }, end: { x: 0.5, y: 0.7 } }
-}
+) & { sessionId?: string; localSequence?: number; selectedQuads?: SelectedQuad[] }
 
 function nextDistanceLabel(objects: ImagePlan["document"]["objects"], name: (index: number) => string): string | null {
   return nextPlanObjectLabel(objects, "LINE", name)
@@ -46,7 +40,6 @@ function distanceCommandFromEditor(editor: DistanceEditor): SaveDistanceInput | 
 }
 
 function distanceEditorHasChanges(editor: DistanceEditor, plan?: ImagePlan): boolean {
-  if (editor.kind === "distance-create" && editor.untouched) return false
   if (!plan || editor.baseRevision !== plan.revision || editor.kind !== "distance-update") return true
   const line = distanceLine(plan, editor.id)
   return !line || !sameDistanceGeometry(editor.geometry, line) || !lineQuadPatchMatches(plan.document, editor.id, editor.selectedQuads)
@@ -62,5 +55,5 @@ function distanceEditorMatchesCommand(editor: DistanceEditor, command: SaveDista
   return Boolean(input && expected.success && JSON.stringify(input) === JSON.stringify(expected.data))
 }
 
-export { centeredDistanceGeometry, nextDistanceLabel, distanceLine, distanceEditorFromCommand, distanceCommandFromEditor, distanceEditorHasChanges, distanceEditorMatchesCommand, sameDistanceGeometry }
-export type { DistanceEditor, DistanceGeometry, DistanceAutosave }
+export { nextDistanceLabel, distanceLine, distanceEditorFromCommand, distanceCommandFromEditor, distanceEditorHasChanges, distanceEditorMatchesCommand, sameDistanceGeometry }
+export type { DistanceEditor, DistanceGeometry }

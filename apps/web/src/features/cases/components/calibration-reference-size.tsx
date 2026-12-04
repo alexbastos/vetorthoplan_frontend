@@ -2,13 +2,13 @@
 
 import { ChevronDown } from "lucide-react"
 import { useLocale, useTranslations } from "next-intl"
-import { useId, useState, type CSSProperties } from "react"
+import { useId, useState } from "react"
 
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { referenceInMillimetres, type CalibrationEditor } from "../lib/calibration-editor"
-import styles from "./case-calibration-panel.module.css"
 import { CasePanelHelp } from "./case-panel-help"
+import { RulerSlider } from "./ruler-slider"
 
 function CalibrationReferenceSize({ disabled, editor, onReferenceChange, onUnitChange }: {
   disabled: boolean
@@ -37,18 +37,12 @@ function CalibrationReferenceSize({ disabled, editor, onReferenceChange, onUnitC
         {mm === null ? t("scaleUnset") : `${format.format(mm / 10)} cm`}
       </output>
     </div>
-    <div className="mt-3" style={{ "--ruler-progress": `${rulerCm * 10}%` } as CSSProperties}>
-      <div className={styles.ruler}>
-        <div aria-hidden="true" className={styles.rulerTrack}><div className={styles.rulerFill} /></div>
-        <input aria-valuetext={mm === null ? t("scaleUnset") : `${format.format(rulerCm)} cm`} className={`${styles.rulerInput} ${mm === null ? styles.rulerUnset : ""}`}
-          id={`${id}-ruler`} max="10" min="0" step="0.5" type="range" value={rulerCm}
-          onChange={event => {
-            const value = Number(event.target.value) * 10
-            onReferenceChange(value === 0 ? "" : String(editor.unit === "cm" ? value / 10 : value))
-          }} />
-      </div>
-      <div aria-hidden="true" className={styles.rulerTicks}>{[0, 2.5, 5, 7.5, 10].map(value => <span key={value}>{format.format(value)}</span>)}</div>
-    </div>
+    <RulerSlider rulerClassName="mt-3" progress={rulerCm * 10} labels={[0, 2.5, 5, 7.5, 10].map(value => format.format(value))} unset={mm === null}
+      aria-valuetext={mm === null ? t("scaleUnset") : `${format.format(rulerCm)} cm`} id={`${id}-ruler`} max="10" min="0" step="0.5" value={rulerCm}
+      onChange={event => {
+        const value = Number(event.target.value) * 10
+        onReferenceChange(value === 0 ? "" : String(editor.unit === "cm" ? value / 10 : value))
+      }} />
     <button aria-controls={`${id}-custom`} aria-expanded={customOpen}
       className="mt-3 flex items-center gap-1 rounded-sm font-data text-[10px] font-medium text-description outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
       onClick={() => setCustomOpen(open => !open)} type="button">

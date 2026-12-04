@@ -44,7 +44,7 @@ function ViewerToolAction({ boundary, label, tip = label, tipSide, description, 
     <TooltipHint {...viewerTooltipProps(boundary, tipSide)} content={tip}><span className="inline-flex">
       <ViewerButton label={label} aria-describedby={description ? id : undefined} active={active} aria-disabled={ariaDisabled} data-distance-delete={deleteId} data-angle-delete={angleDeleteId} data-circle-delete={circleDeleteId} data-landmarks-delete={landmarksDelete} data-tplo-delete={tploDeleteId}
         data-viewer-adjustment={onKeyDown ? true : undefined}
-        className={cn(size === "compact" && "size-7 [&_svg]:size-3.5", tone === "save" ? "text-[var(--color-sage-500)]" : tone === "cancel" ? "text-[var(--color-coral-500)]" : undefined)}
+        className={cn(size === "compact" && "size-8 [&_svg]:size-4", tone === "save" ? "text-[var(--color-sage-500)]" : tone === "cancel" ? "text-[var(--color-coral-500)]" : undefined)}
         disabled={disabled} loading={loading} onClick={onClick} onFocus={onFocus} onKeyDown={onKeyDown} title="">{children}</ViewerButton>
     </span></TooltipHint>
     {description ? <span className="sr-only" id={id}>{description}</span> : null}

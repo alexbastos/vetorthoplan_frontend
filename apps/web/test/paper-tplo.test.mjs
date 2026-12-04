@@ -27,7 +27,7 @@ const input = (extra = {}) => ({ owner: "tenant:case:image", url: "https://stora
 const simulation = (extra = {}) => ({ id: "cut", source: "official", originPointsPx: points, pointsPx: points,
   matrix: [[1, 0, 0], [0, 1, 0]], ...extra })
 const view = { widthPx: 1000, heightPx: 500, scale: 1, mirrored: false }
-const style = { cut: "#ff9500", origin: "#d6c66b", result: "#f59e0b", fontFamily: "sans-serif" }
+const style = { blade: "#ff1414", control: "#00dbfe", cut: "#ff9500", origin: "#d6c66b", result: "#f59e0b", fontFamily: "sans-serif" }
 const geometry = { center: { x: 500, y: 250 }, edge: { x: 750, y: 250 }, fragment: points, fragmentClosed: true }
 const editor = (extra = {}) => ({ id: "cut", geometry, editable: true, placement: null, cursor: null, fragmentDrawing: false, hoveredPart: null, ...extra })
 const saved = (id, extra = {}) => ({ object: { id, type: "TPLO", visible: true, locked: false },
@@ -184,7 +184,9 @@ test("retained TPLO paths preserve partial/closed topology, screen sizes, explic
     assert.equal(scope.project.getItem({ name: "active-tplo:cut" }), cut)
     assert.equal(contour.closed, true)
     assert.equal(contour.segments.length, 3)
-    assert.equal(cut.strokeWidth * 2, 1.25)
+    assert.equal(cut.strokeWidth * 2, 1)
+    // A cut blade keeps its look.
+    assert.equal(scope.project.getItem({ name: "active-tplo:arc" }).visible, true)
     assert.equal(scope.project.getItem({ name: "active-tplo:center" }).radius * 2, 4)
     layer.update(undefined, editor({ editable: false }), null, view, style)
     assert.equal(layer.hitTest(geometry.center), null)

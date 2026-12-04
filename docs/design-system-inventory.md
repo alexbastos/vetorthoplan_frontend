@@ -56,7 +56,9 @@ o tema do aplicativo não muda a cor de uma marcação sobre a mesma imagem.
 | `--radiograph-mark-interest` | Amarelo suave `#D6C66B` | Círculo de calibração, áreas de interesse e contornos. |
 | `--radiograph-circle-stroke-width` | `1.25px` | Espessura dos contornos circulares, constante durante o zoom. |
 | `--radiograph-mark-anatomy` | Verde `#00E676` | Referências anatômicas e segmentações. |
-| `--radiograph-mark-measurement` | Ciano `#00D9FF` | Linhas, diâmetro, distâncias, ângulos e alinhamentos. |
+| `--radiograph-mark-measurement` | Ciano `#00D9FF` | Calibração, ângulos e alinhamentos; linhas de medida usam os tokens de seleção abaixo. |
+| `--radiograph-mark-line-selected` | Ciano `#00DBFE` | Linha de medida e seu valor quando selecionada/destacada, inclusive as duas linhas de um cruzamento selecionado. |
+| `--radiograph-mark-line-unselected` | Verde `#86FF7A` | Linha de medida e seu valor sem destaque, mesmo sem nenhuma seleção na cena. |
 | `--radiograph-mark-accent` | Laranja `#FF9500` | Destaque complementar reservado. |
 
 O `@theme inline` expõe os aliases `radiograph-attention`, `radiograph-interest`,
@@ -64,8 +66,13 @@ O `@theme inline` expõe os aliases `radiograph-attention`, `radiograph-interest
 Tailwind. SVGs podem consumir os tokens diretamente. Essas cores são convenções
 visuais do produto; não atribuem achados ou diagnósticos automaticamente.
 
-Linha de calibração, diâmetro, suas alças e Distância usam
-`--radiograph-mark-measurement` (ciano) em todas as etapas. O contorno circular
+Linha de calibração, diâmetro e suas alças usam
+`--radiograph-mark-measurement` (ciano) em todas as etapas. Na Distância, a linha
+ativa e suas alças usam `--radiograph-mark-line-selected`; linhas deselecionadas
+usam `--radiograph-mark-line-unselected`, sem depender de quantidade de linhas,
+ferramenta ativa ou confirmação remota. Ao selecionar um cruzamento, ambas as
+linhas envolvidas recebem destaque ciano. Linha e valor compartilham a cor de
+seleção; a espessura da linha permanece em 2 pixels de tela. O contorno circular
 usa `--radiograph-mark-interest` (amarelo), inclusive durante ajustes.
 Não usar tokens de seleção da interface nos desenhos da radiografia.
 Na Distância, linha, extremidades e valor não têm contorno de contraste.
@@ -75,7 +82,43 @@ mantêm seus próprios tokens. Os demais usos da paleta entram nas respectivas
 ferramentas. O antigo token exclusivo de círculo permanece removido; a cor
 amarela vem da paleta compartilhada de marcações radiográficas.
 
+### Ordem dos objetos na radiografia
+
+`PaperSceneOrder` estabelece a pilha padrão, de trás para frente: radiografia e
+textura do fragmento → cortes/serras TPLO → medidas de distância e círculos →
+referências anatômicas → ângulos → cruzamentos → marcador ativo de calibração/medida.
+Círculos ocupam o nível das medidas; o conjunto de landmarks ocupa o nível
+anatômico. São as correspondências das ferramentas existentes no produto com
+a ordenação por classe observada na referência.
+
+Ao selecionar um objeto, somente seus desenhos, valores e controles passam
+temporariamente ao grupo `selected-tools`, acima da pilha padrão. Um cruzamento
+selecionado leva junto suas duas linhas. Os outros objetos da mesma ferramenta
+permanecem em seu nível. Na troca ou remoção da seleção, os itens retornam aos
+pais e posições originais, conservando identidade e coordenadas. Quadros locais
+de um mesmo gesto não refazem essa troca de pais.
+
+O clique considera a ordem do Paper. Um cruzamento atrás de um controle
+selecionado de outra ferramenta não captura seu clique; interiores transparentes
+não escondem os objetos desenhados dentro deles. A textura do fragmento permanece
+no grupo de rasters, abaixo das marcações, inclusive ao selecionar um corte.
+Essa ordem é apenas de apresentação e não muda o contrato de persistência.
+
 ### Interface e componentes
+
+No quadro de planejamento, o botão Menu na barra superior do visualizador abre
+Ferramentas e Imagem em `CaseWorkspacePanel`, retomando a última opção usada.
+O seletor aparece somente nesse menu; informações do caso e arquivos conservam
+seus próprios cabeçalhos e acessos laterais. As duas opções ocupam toda a largura
+do cabeçalho, sem espaço reservado para reload. A calibração reúne espelhamento
+do raio-x sob o rótulo Orientação, forma do marcador, escala e Cancelar/Confirmar
+logo abaixo dos controles, sem o cabeçalho antigo nem o botão de recarregar.
+Linha e Círculo usam opções compactas de texto com o mesmo hover, seleção e
+bordas de Medidas. Inverter cores fica somente nas opções de Imagem.
+O seletor usa `aria-pressed`,
+foco visível e os tokens neutros do projeto. O conteúdo rola abaixo do cabeçalho.
+Os estilos ficam em `case-workspace-panel.module.css`; espelhamento e inversão
+ficam em `image-display-controls.tsx`; a calibração usa somente espelhamento.
 
 Na area autenticada, Sidebar e Header compartilham a superficie Neutral 50
 `#FAFAFA`, enquanto o palco principal usa Neutral 0 `#FFFFFF`. Os botoes
@@ -131,6 +174,11 @@ funcional do editor.
 descricao Pewter, borda Linen e sombra de baixa opacidade para notificacoes
 neutras e legiveis.
 
+Erros de upload usam esse Sonner com o título “Envio não concluído” e a
+descrição da falha. A linha do arquivo mantém o status curto, tentar novamente
+e remover, sem descrição longa nem ícone de alerta. Atualizações da fila não
+repetem o mesmo aviso; uma nova tentativa que falha pode notificá-lo novamente.
+
 Ordem de migracao:
 
 1. Button.
@@ -143,6 +191,93 @@ Ordem de migracao:
 8. Shell, header, sidebar e navegacao.
 9. Autenticacao.
 10. Paginas completas.
+
+## Padrão de HTML/JSX conciso
+
+Adotado em 03/12/2026. A concisão deve vir de semântica clara, estilos
+encapsulados e atributos com função comprovada. O objetivo é simplificar
+a manutenção, preservando comportamento, acessibilidade e integração.
+
+### Exemplo implementado: controle de rotação
+
+Arquivos de referência para a revisão dos demais componentes:
+
+- [ViewerRotationDial](../apps/web/src/features/cases/components/viewer-toolbar.tsx).
+- [CSS Module do dial](../apps/web/src/features/cases/components/viewer-rotation-dial.module.css).
+
+Antes, o botão misturava a classe do componente com várias utilitárias,
+um atributo de diagnóstico e um tooltip extenso. Exemplo representativo:
+
+```html
+<button
+  type="button"
+  aria-label="Girar imagem"
+  data-viewer-rotation-dial="true"
+  data-rotation-degrees="0"
+  title="Arraste o dial para girar a imagem. Setas movem a imagem; vírgula e ponto giram 1°. (0°)"
+  class="dial shrink-0 cursor-grab touch-none bg-[var(--color-obsidian)] outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white/70 active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40"
+  style="transform: rotate(0deg);"
+>
+  <div aria-hidden="true" class="handle"></div>
+</button>
+```
+
+Agora, a estrutura tem uma classe por elemento, com os estados visuais
+definidos no CSS Module:
+
+```html
+<button
+  type="button"
+  aria-label="Girar imagem"
+  data-viewer-rotation-dial=""
+  class="dial"
+  style="transform: rotate(0deg);"
+>
+  <div aria-hidden="true" class="handle"></div>
+</button>
+```
+
+Os nomes `dial` e `handle` nos exemplos são lógicos; o Next.js gera nomes
+de classe com escopo e hash no HTML real. Esses nomes gerados são esperados.
+O atributo nativo `disabled` também aparece quando o controle está indisponível.
+
+| Elemento | Critério aplicado |
+| --- | --- |
+| `button` e `type="button"` | Semântica e comportamento nativos. |
+| `aria-label` | Nome acessível do controle sem texto visível. |
+| `aria-hidden` | Oculta o marcador puramente decorativo dos leitores de tela. |
+| `data-viewer-rotation-dial` | Mantido porque o visualizador o usa para direcionar os atalhos de teclado. |
+| `data-rotation-degrees` | Removido: era diagnóstico redundante com a rotação aplicada ao botão. |
+| `title` e props auxiliares | Removidos desse componente: eram texto auxiliar excessivo e formatação usada apenas no tooltip. |
+| `class` | Uma classe de componente; cores continuam usando os tokens do projeto. |
+| `style` | Mantido apenas para a transformação dinâmica calculada durante o arraste. |
+| Foco, hover, active e disabled | Preservados no CSS, incluindo foco visível e aparência indisponível. |
+
+### Como aplicar esse padrão na revisão geral
+
+1. Começar pelo elemento semântico correto e manter a árvore mínima que
+   sustenta layout, interação e acessibilidade. Remover wrappers após
+   conferir suas funções de posicionamento, portal, foco e eventos.
+2. Usar CSS Modules ou componentes compartilhados para conjuntos extensos
+   e recorrentes de estilos. Tailwind continua adequado para composições
+   simples; a revisão não exige converter toda a aplicação para CSS Modules.
+3. Manter props e atributos com finalidade concreta. Antes de remover IDs,
+   `data-*` ou `aria-*`, verificar consumidores em seletores, eventos,
+   bibliotecas e testes. Atributos gerados por Radix ou pelo framework não
+   devem ser removidos por parecerem verbosos.
+4. Separar instruções necessárias ao usuário de metadados de diagnóstico.
+   Preservar labels, descrições de formulário e mensagens de validação.
+   Avaliar tooltips redundantes ou extensos no contexto de cada controle.
+5. Reservar estilos inline para valores dinâmicos, como transformações e
+   posições calculadas. Definir os estados visuais no componente ou CSS.
+6. Trabalhar por família de componentes, mantendo cálculos, eventos,
+   salvamento e contratos da API. Apresentar antes/depois e os motivos dos
+   atributos mantidos ou retirados.
+
+Neste exemplo, o ajuste é estrutural: mantém o ponto de 12 px, os eventos
+de mouse, o teclado comum do visualizador e o encaixe em zero de até 2°.
+A validação funcional e visual permanece manual, conforme solicitado pelo
+usuário; a checagem estática de tipos continua aplicável.
 
 ## Divida visual identificada
 

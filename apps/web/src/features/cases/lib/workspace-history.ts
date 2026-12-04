@@ -6,14 +6,15 @@ import { casesQueryKeys as keys } from "../hooks/cases-query-keys"
 import type { ImagePlan } from "../schemas/image-plan.schema"
 import { applyPlanCommand, planCommandMatches, SaveRadiographicQualitySchema, type PlanSaveCommand } from "../schemas/image-plan-command.schema"
 import { historyInputs, historyChanges, type HistoryRestoreInput } from "../schemas/image-plan-history.schema"
-import { calibrationFromEditor, type CalibrationEditor } from "./calibration-editor"
 import { distanceCommandFromEditor, distanceEditorFromCommand, type DistanceEditor } from "./distance-editor"
 import { angleCommandFromEditor, angleEditorFromCommand, type AngleEditor } from "./angle-editor"
 import { circleCommandFromEditor, circleEditorFromCommand, type CircleEditor } from "./circle-editor"
 import { landmarksCommandFromEditor, type LandmarksEditor } from "./landmarks-editor"
 import { tploEditorFromPlan, DEFAULT_TPLO_EDITOR_UI } from "./tplo-editor"
 import { tploCommandFromDraft, type TploDraft } from "./tplo-draft"
-import { isPlanImageDeleted, type PlanIdentity, type ImagePlanSaveState } from "./calibration-save-state"
+import { workspacePlan } from "./workspace-plan-draft"
+import { workspacePlanSaving } from "./workspace-plan-saving"
+import { imagePlanSaveOwner, isPlanImageDeleted, type PlanIdentity, type ImagePlanSaveState } from "./calibration-save-state"
 import { isImageDeletionBlocking } from "./image-deletion"
 import { requestPlanEditSave, checkImagePlanSave, discardPlanEditSave, isImagePlanSaveInFlight, subscribeImagePlanSave } from "./image-plan-saving"
 import { ViewerHistory, historyValue, type HistoryDirection } from "./viewer-history"
@@ -22,13 +23,14 @@ import { DEFAULT_IMAGE_DISPLAY } from "../hooks/use-image-display-settings"
 import { qualityHasChanges, type ImageQualityDraft } from "./image-quality-draft"
 
 type CameraHistoryPose = { center: CameraPoint; scale: number; rotation: number; mirrored: boolean }
-type Family = "calibration" | "distance" | "angle" | "circle" | "landmarks" | "tplo" | "quality"
+/** A calibration in progress is not a plan state: only its applied scale can be undone. */
+type Family = "distance" | "angle" | "circle" | "landmarks" | "tplo" | "quality"
 type PartialDrafts = Partial<Record<Family, Record<string, unknown>>>
 type ClinicalHistoryState = { inputs: ReturnType<typeof historyInputs>; partial: PartialDrafts }
 type HistoryReason = "unavailable" | "pending" | "uncertain" | "error" | "conflict"
 type HistoryState = Readonly<{ canUndo: boolean; canRedo: boolean; busy: boolean; reason: HistoryReason | null; canCheck: boolean; canRetry: boolean; canDiscard: boolean }>
 type PendingRestore = { direction: HistoryDirection; target: ClinicalHistoryState; command: HistoryRestoreInput; backup: PartialDrafts }
-const families: Family[] = ["calibration", "distance", "angle", "circle", "landmarks", "tplo", "quality"]
+const families: Family[] = ["distance", "angle", "circle", "landmarks", "tplo", "quality"]
 const registries = new WeakMap<QueryClient, Map<string, WorkspaceHistory>>()
 const emptyState: HistoryState = { canUndo: false, canRedo: false, busy: false, reason: null, canCheck: false, canRetry: false, canDiscard: false }
 const localDraft = (draft: Record<string, unknown>) => Object.fromEntries(Object.entries(draft)
@@ -52,6 +54,7 @@ class WorkspaceHistory {
   private camera: { apply: (pose: CameraHistoryPose) => boolean } | null = null
   private lastPlan: ReturnType<typeof historyInputs> | null = null
   private lastRevision: number | null = null
+  private lastWorkingRevision: number | null = null
 
   constructor(private client: QueryClient, readonly identity: PlanIdentity, readonly matrix: string) {
     this.ledger.subscribe(() => this.publish())
@@ -85,8 +88,12 @@ class WorkspaceHistory {
     }
   }
   private draftKey(family: Family) { return ["cases", `image-${family}-draft`, this.identity.caseId, this.identity.imageId] as const }
-  private plan() { return this.client.getQueryData<ImagePlan>(keys.imagePlan(this.identity.caseId, this.identity.imageId)) }
+  /** History follows what the user sees: confirmed inputs plus every concluded local change. */
+  private plan() { return workspacePlan(this.client, this.identity.caseId, this.identity.imageId) }
+  private confirmed() { return this.client.getQueryData<ImagePlan>(keys.imagePlan(this.identity.caseId, this.identity.imageId)) }
   private receipt() { return this.client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(this.identity.caseId, this.identity.imageId)) }
+  /** Quality still writes directly over the confirmed plan. */
+  private baseOf(family: Family) { return (family === "quality" ? this.confirmed() : this.plan())?.revision }
   private drafts(): PartialDrafts {
     return Object.fromEntries(families.flatMap(family => {
       const draft = this.client.getQueryData<Record<string, unknown> | null>(this.draftKey(family))
@@ -100,17 +107,13 @@ class WorkspaceHistory {
     let document = plan.document
     const partial: PartialDrafts = {}
     for (const [family, raw] of Object.entries(this.drafts()) as [Family, Record<string, unknown>][]) {
-      if (String(raw.kind).endsWith("-delete") || raw.kind === "landmarks-clear" || raw.untouched) continue
+      if (String(raw.kind).endsWith("-delete") || raw.kind === "landmarks-clear") continue
       if (family === "quality" && !qualityHasChanges(raw as ImageQualityDraft, plan)) continue
-      if (family === "calibration" && !document.calibration && !raw.geometry && !String(raw.reference ?? "").trim()) continue
       if ((family === "angle" || family === "circle") && ["start", "center"].includes(String((raw.placement as { step?: string })?.step))) continue
       if (family === "landmarks" && Object.keys(raw.landmarks as object ?? {}).length <= 1) continue
       if (family === "tplo" && raw.kind === "tplo-create" && !raw.center && !raw.edge) continue
       let command: PlanSaveCommand | null = null
-      if (family === "calibration") {
-        const calibration = calibrationFromEditor(raw as CalibrationEditor)
-        if (calibration) command = { baseRevision: plan.revision, calibration }
-      } else if (family === "distance") command = distanceCommandFromEditor(raw as DistanceEditor)
+      if (family === "distance") command = distanceCommandFromEditor(raw as DistanceEditor)
       else if (family === "angle") command = angleCommandFromEditor(raw as AngleEditor)
       else if (family === "circle") command = circleCommandFromEditor(raw as CircleEditor)
       else if (family === "landmarks") command = landmarksCommandFromEditor(raw as LandmarksEditor)
@@ -145,11 +148,15 @@ class WorkspaceHistory {
       this.compatible = false; this.lastPlan = null; this.ledger.clear(); this.publish(); return
     }
     const receipt = this.receipt(), command = receipt?.edit ?? receipt?.draft
-    const own = command && this.lastRevision === command.baseRevision && plan.revision === command.baseRevision + 1
-      && ["saving", "checking", "saved"].includes(receipt!.phase) && planCommandMatches(plan, command)
+    const confirmed = this.confirmed()
+    // The working plan keeps its revision across local edits and our own saves.
+    const own = this.lastWorkingRevision === plan.revision
+      || command && confirmed && this.lastRevision === command.baseRevision && confirmed.revision === command.baseRevision + 1
+        && ["saving", "checking", "saved"].includes(receipt!.phase) && planCommandMatches(confirmed, command)
     if (!this.replaying && this.lastPlan && historyValue(this.lastPlan) !== historyValue(nextPlan) && !own) this.ledger.clear()
     this.lastPlan = nextPlan
-    this.lastRevision = plan.revision
+    this.lastRevision = confirmed?.revision ?? null
+    this.lastWorkingRevision = plan.revision
     if (!this.replaying && !this.pending && !this.interactionActive && !this.recordingHolds) this.ledger.record("clinical", captured)
     {
       const display = { ...DEFAULT_IMAGE_DISPLAY, ...this.client.getQueryData<Record<string, unknown>>(keys.imageDisplaySettings(this.identity.caseId, this.identity.imageId)) }
@@ -162,10 +169,14 @@ class WorkspaceHistory {
     if (!this.enabled || !this.compatible || this.disposed || !this.plan() || !this.camera || isPlanImageDeleted(this.client, this.identity)
       || isImageDeletionBlocking(this.client, this.identity.caseId, this.identity.imageId)) return "unavailable"
     const receipt = this.receipt()
-    if (this.interactionActive || this.ledger.busy || isImagePlanSaveInFlight(this.client, this.identity) || receipt?.phase === "saving" || receipt?.phase === "checking") return "pending"
-    if (receipt?.phase === "uncertain" || receipt?.phase === "error" || receipt?.phase === "conflict") return receipt.phase
+    if (this.interactionActive || this.ledger.busy) return "pending"
+    // Undoing is a local edit. Only the writes that replace its base have to finish first.
+    if (receipt && !["workspace", "viewer"].includes(imagePlanSaveOwner(receipt) ?? "")) {
+      if (receipt.phase === "saving" || receipt.phase === "checking") return "pending"
+      if (receipt.phase === "uncertain" || receipt.phase === "error" || receipt.phase === "conflict") return receipt.phase
+    }
     if (this.client.getQueryState(keys.imagePlan(this.identity.caseId, this.identity.imageId))?.fetchStatus === "fetching") return "pending"
-    if (Object.values(this.drafts()).some(draft => draft?.baseRevision !== this.plan()!.revision)) return "conflict"
+    if ((Object.entries(this.drafts()) as [Family, Record<string, unknown>][]).some(([family, draft]) => draft.baseRevision !== this.baseOf(family))) return "conflict"
     return null
   }
 
@@ -208,7 +219,7 @@ class WorkspaceHistory {
   private restoreDrafts(drafts: PartialDrafts, paused: boolean) {
     for (const family of families) {
       const value = drafts[family]
-      if (value) this.client.setQueryData(this.draftKey(family), { ...structuredClone(value), baseRevision: paused ? value.baseRevision ?? this.plan()!.revision : this.plan()!.revision,
+      if (value) this.client.setQueryData(this.draftKey(family), { ...structuredClone(value), baseRevision: paused ? value.baseRevision ?? this.baseOf(family) : this.baseOf(family),
         sessionId: crypto.randomUUID(), localSequence: 1, ...(paused && value.autosave ? { autosave: { ...(value.autosave as object), paused: true } } : {}) })
       else if (this.client.getQueryState(this.draftKey(family))) this.client.setQueryData(this.draftKey(family), null)
     }
@@ -269,10 +280,11 @@ class WorkspaceHistory {
         const backup = this.drafts()
         this.restoreDrafts({}, false)
         if (!changes.length) { this.restoreDrafts(value.partial, false); return true }
-        const pending: PendingRestore = { direction, target: value, backup,
-          command: { kind: "history-restore", baseRevision: this.plan()!.revision, changes } }
-        this.pending = pending
-        return await this.finish(pending)
+        const result = workspacePlanSaving(this.client, this.identity, this.matrix).stage([{ kind: "history-restore", changes }])
+        if (result !== "staged" && result !== "unchanged") { this.restoreDrafts(backup, true); return false }
+        this.restoreDrafts(value.partial, false)
+        if (!Object.keys(value.partial).length) this.restoreSelection(changes)
+        return true
       } finally { this.replaying = false }
     }) } finally { this.finishReplay() }
   }
@@ -296,7 +308,7 @@ class WorkspaceHistory {
     if (command?.kind !== "history-restore" || !discardPlanEditSave(this.client, this.identity, command)) return false
     this.pending = null; this.deferred = []; this.ledger.clear(); this.captureChange(); return true
   }
-  clear() { this.generation++; this.pending = null; this.deferred = []; this.lastPlan = null; this.lastRevision = null; this.ledger.clear(); this.publish() }
+  clear() { this.generation++; this.pending = null; this.deferred = []; this.lastPlan = null; this.lastRevision = null; this.lastWorkingRevision = null; this.ledger.clear(); this.publish() }
   dispose() { this.disposed = true; this.unsubscribe(); this.clear() }
 }
 

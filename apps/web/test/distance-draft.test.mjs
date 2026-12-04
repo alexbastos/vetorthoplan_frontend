@@ -10,7 +10,8 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 } })
 
 const { distanceLine, distanceEditorFromCommand, distanceCommandFromEditor, distanceEditorHasChanges,
-  distanceEditorMatchesCommand, centeredDistanceGeometry, nextDistanceLabel } = await import("../src/features/cases/lib/distance-editor.ts")
+  distanceEditorMatchesCommand, nextDistanceLabel } = await import("../src/features/cases/lib/distance-editor.ts")
+const { placeDistanceInView } = await import("../src/features/cases/lib/distance-creation-placement.ts")
 const { hasDistanceDraft } = await import("../src/features/cases/lib/distance-draft.ts")
 const { hasImagePlanDraft, hasOtherImagePlanDraft } = await import("../src/features/cases/lib/image-plan-draft.ts")
 const { editorFromCalibration } = await import("../src/features/cases/lib/calibration-editor.ts")
@@ -93,60 +94,6 @@ test("draft aggregation distinguishes the distance editor's own intent from cali
   } finally { client.clear() }
 })
 
-test("calibration, quality and a mismatched distance editor block before HTTP; an exact distance draft can save", async () => {
-  const client = makeClient(), calls = []
-  const options = { fetchImpl: async (_url, init) => {
-    calls.push(init.method)
-    return Response.json(after(JSON.parse(init.body)))
-  } }
-  try {
-    putPlan(client)
-    client.setQueryData(keys.imageCalibrationDraft(caseId, imageId), editorFromCalibration(8, f.circle))
-    assert.equal((await requestPlanEditSave(client, identity, commands[0], { fetchImpl: forbidden })).code, "OPERATION_BLOCKED")
-    client.setQueryData(keys.imageCalibrationDraft(caseId, imageId), null)
-    client.setQueryData(keys.imageQualityDraft(caseId, imageId), { baseRevision: 8, quality: { ...quality.quality, notes: "Local quality" } })
-    assert.equal((await requestPlanEditSave(client, identity, commands[0], { fetchImpl: forbidden })).code, "OPERATION_BLOCKED")
-    client.setQueryData(keys.imageQualityDraft(caseId, imageId), null)
-    client.setQueryData(keys.imageDistanceDraft(caseId, imageId), distanceEditorFromCommand(commands[0]))
-    assert.equal((await requestPlanEditSave(client, identity, commands[1], { fetchImpl: forbidden })).code, "OPERATION_BLOCKED")
-    assert.deepEqual(calls, [])
-    const saved = await requestPlanEditSave(client, identity, commands[0], options)
-    assert.equal(saved.phase, "saved")
-    assert.deepEqual(calls, ["PATCH"])
-  } finally { client.clear() }
-})
-
-test("acknowledgement clears only the matching distance draft and preserves a newer geometry edit", async () => {
-  for (const command of commands) {
-    const client = makeClient()
-    try {
-      putPlan(client)
-      client.setQueryData(keys.imageDistanceDraft(caseId, imageId), distanceEditorFromCommand(command))
-      const pending = requestPlanEditSave(client, identity, command, { fetchImpl: async (_url, init) => {
-        const sent = JSON.parse(init.body)
-        return Response.json(after(sent))
-      } })
-      assert.equal((await pending).phase, "saved", command.kind)
-      assert.equal(client.getQueryData(keys.imageDistanceDraft(caseId, imageId)), null, command.kind)
-    } finally { client.clear() }
-  }
-
-  const client = makeClient(), command = commands[0]
-  try {
-    putPlan(client)
-    client.setQueryData(keys.imageDistanceDraft(caseId, imageId), distanceEditorFromCommand(command))
-    const pending = requestPlanEditSave(client, identity, command, { fetchImpl: async (_url, init) => {
-      const sent = JSON.parse(init.body)
-      client.setQueryData(keys.imageDistanceDraft(caseId, imageId), distanceEditorFromCommand({
-        ...sent, start: { x: 0.12, y: 0.22 }, label: "Newer distance intent",
-      }))
-      return Response.json(after(sent))
-    } })
-    assert.equal((await pending).phase, "saved")
-    assert.equal(client.getQueryData(keys.imageDistanceDraft(caseId, imageId)).label, "Newer distance intent")
-  } finally { client.clear() }
-})
-
 test("dirty distance drafts guard image/case deletion; successful deletion clears only the deleted image or case keys", async () => {
   const client = makeClient(), blocked = async () => assert.fail("dirty distance draft must block deletion")
   try {
@@ -211,12 +158,17 @@ test("a late successful distance write after QueryClient.clear cannot recreate p
 })
 
 
-test("distance placement is centered in normalized source space and each creation receives independent points", () => {
-  const geometry = centeredDistanceGeometry()
-  assert.deepEqual(geometry, { start: { x: 0.4, y: 0.5 }, end: { x: 0.6, y: 0.5 } })
+test("distance placement receives explicit view bounds and returns independent points without an image-center fallback", () => {
+  const view = { bounds: { x: 20, y: 10, width: 120, height: 60 }, rotation: 0,
+    image: { widthPx: 200, heightPx: 100 }, referenceScale: 1, platform: "desktop" }
+  const result = placeDistanceInView(view, null)
+  assert.equal(result.status, "ready")
+  const geometry = result.geometry
+  assert.deepEqual(geometry, { start: { x: 0.4, y: 0.3 }, end: { x: 0.4, y: 0.5 } })
   geometry.start.x = 0
-  assert.equal(centeredDistanceGeometry().start.x, 0.4)
-  assert.notDeepEqual(centeredDistanceGeometry().start, centeredDistanceGeometry().end)
+  assert.equal(placeDistanceInView(view, null).geometry.start.x, 0.4)
+  assert.notDeepEqual(geometry.start, geometry.end)
+  assert.deepEqual(placeDistanceInView(null, null), { status: "unavailable" })
 })
 
 test("initial distance names avoid existing object labels and a non-varying name factory never loops forever", () => {

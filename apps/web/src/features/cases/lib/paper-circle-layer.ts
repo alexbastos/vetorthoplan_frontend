@@ -47,6 +47,12 @@ class PaperCircleLayer {
 
   setPrecision(point: "center" | "edge" | null) { this.expanded = point }
 
+  selectionItems(id: string): paper.Item[] {
+    const models = [...this.modelsById].find(([key]) => key.toLowerCase() === id.toLowerCase())?.[1]
+    const saved = models?.length === 1 && !models[0].ambiguous ? this.saved.get(models[0].key) : undefined
+    return [...(saved ? [saved.group] : []), ...(this.editor ? [this.active.group, this.placementOutline, this.placementGuide, ...this.placementHandles] : [])]
+  }
+
   precisionTarget(point: ImagePoint) {
     if (!this.editor?.editable || this.editor.placement || !this.editor.geometry) return null
     return this.nearestHandle(this.active, new this.scope.Point(point), measurementMarkerStyle.handleRadiusPx)

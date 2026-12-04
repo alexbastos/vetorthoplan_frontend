@@ -10,7 +10,8 @@ import { casesQueryKeys as keys } from "./cases-query-keys"
 import { useWorkspaceCacheValue } from "./use-workspace-draft"
 
 type ImageDisplaySettings = { brightness: number; contrast: number; inverted: boolean; mirrored: boolean; hiddenDistanceValues?: string[]; hiddenAngleValues?: string[]
-  hiddenCircleValues?: string[]; hiddenLandmarksValue?: boolean; circleMeasures?: Record<string, CircleMeasure>; segmentMeasures?: Record<string, SegmentMeasure> }
+  hiddenCircleValues?: string[]; hiddenLandmarksValue?: boolean; circleMeasures?: Record<string, CircleMeasure>; segmentMeasures?: Record<string, SegmentMeasure>
+  lockedLineAngles?: string[]; sawArcDegrees?: Record<string, number> }
 const DEFAULT_IMAGE_DISPLAY: ImageDisplaySettings = { brightness: 100, contrast: 100, inverted: false, mirrored: false }
 
 function useImageDisplaySettings(caseId: string, imageId: string, visual?: { commit: () => void; interaction: (active: boolean) => void }) {
@@ -41,6 +42,16 @@ function useImageDisplaySettings(caseId: string, imageId: string, visual?: { com
       if (!isSegmentMeasure(measure)) return
       const measures = client.getQueryData<ImageDisplaySettings>(keys.imageDisplaySettings(caseId, imageId))?.segmentMeasures ?? {}
       update({ segmentMeasures: { ...measures, [id.toLowerCase()]: measure } })
+    },
+    setLineAngleLocked: (id: string, locked: boolean) => {
+      const values = client.getQueryData<ImageDisplaySettings>(keys.imageDisplaySettings(caseId, imageId))?.lockedLineAngles ?? []
+      const key = id.toLowerCase(), others = values.filter(value => value.toLowerCase() !== key)
+      update({ lockedLineAngles: locked ? [...others, key] : others })
+    },
+    /** The plan has no field for the arc opening yet, so it lasts until the page reloads. */
+    setSawArc: (id: string, degrees: number) => {
+      const values = client.getQueryData<ImageDisplaySettings>(keys.imageDisplaySettings(caseId, imageId))?.sawArcDegrees ?? {}
+      update({ sawArcDegrees: { ...values, [id.toLowerCase()]: degrees } })
     },
     setAngleValueVisible: (id: string, visible: boolean) => {
       const hidden = client.getQueryData<ImageDisplaySettings>(keys.imageDisplaySettings(caseId, imageId))?.hiddenAngleValues ?? []

@@ -1,21 +1,25 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 
-import { calibrationFromEditor, calibrationGeometryIssue, changeEditorMarkerKind, convertReferenceUnit, defaultReferenceMarker, editorFromCalibration, editorFromPlan,
+import { calibrationFromEditor, calibrationGeometryIssue, changeEditorMarkerKind, convertReferenceUnit, defaultReferenceMarker, editorFromPlan,
   editorHasChanges, geometryToMarker, markerToGeometry, type CalibrationEditor } from "../lib/calibration-editor"
-import { IDLE_CALIBRATION_SAVE, isCalibrationSaveLocked, type CalibrationSaveState } from "../lib/calibration-save-state"
+import { IDLE_CALIBRATION_SAVE, type CalibrationSaveState } from "../lib/calibration-save-state"
 import { calibrationProductState } from "../lib/calibration-product-state"
 import { IDLE_DELETION, isImageDeletionLocked, type ImageDeletionState } from "../lib/image-deletion"
 import { imagePlanQueryOptions } from "../lib/image-plan-query-options"
 import { hasOtherImagePlanDraft } from "../lib/image-plan-draft"
-import { requestCalibrationSave } from "../lib/image-plan-saving"
-import type { ImagePlan, SaveCalibrationInput } from "../schemas/image-plan.schema"
+import type { DistanceGeometry } from "../lib/distance-editor"
+import { recalibrationChanges } from "../lib/local-calibration"
+import { blocksPlanEditing, isPlanEditingLocked, workspacePlan } from "../lib/workspace-plan-draft"
+import { workspacePlanSaving } from "../lib/workspace-plan-saving"
+import type { CalibrationInput } from "../schemas/image-plan.schema"
 import type { CaseImage } from "../types/case-image"
 import type { CalibrationMarker } from "../types/case-workspace"
 import { casesQueryKeys as keys } from "./cases-query-keys"
 import { useCalibrationDraft } from "./use-calibration-draft"
 import { useOtherImagePlanDraft } from "./use-image-plan-drafts"
+import { useWorkspacePlan } from "./use-workspace-draft"
 
 function useImageCalibration(image: CaseImage, ready: boolean, caseLocked: boolean) {
   const client = useQueryClient()
@@ -24,31 +28,24 @@ function useImageCalibration(image: CaseImage, ready: boolean, caseLocked: boole
   const identity = { caseId: image.caseId, imageId: image.id }
   const planReceipt = useQuery<CalibrationSaveState>({ queryKey: keys.imagePlanSave(image.caseId, image.id), queryFn: async () => IDLE_CALIBRATION_SAVE,
     enabled: false, initialData: IDLE_CALIBRATION_SAVE, gcTime: Infinity }).data
-  // Share the lock while keeping another feature's recovery controls out of
-  // the calibration panel. Its command can only be checked in its own panel.
-  const receipt = planReceipt.edit ? IDLE_CALIBRATION_SAVE : planReceipt
   const deletion = useQuery<ImageDeletionState>({ queryKey: keys.imageDeletion(image.caseId, image.id), queryFn: async () => IDLE_DELETION,
     enabled: false, initialData: IDLE_DELETION, gcTime: Infinity }).data
-  const save = useMutation({ mutationFn: (command: { input: SaveCalibrationInput; checkOnly?: boolean }) =>
-    requestCalibrationSave(client, identity, command.input, { checkOnly: command.checkOnly }), retry: false })
-  const locked = save.isPending || ["saving", "checking", "uncertain"].includes(planReceipt.phase)
+  const locked = blocksPlanEditing(planReceipt)
   const deleting = caseLocked || ["deleting", "checking", "uncertain", "deleted"].includes(deletion.phase)
-  const recovery = receipt.phase !== "idle" && receipt.phase !== "saved" && receipt.draft
-    ? editorFromCalibration(receipt.draft.baseRevision, receipt.draft.calibration) : null
   const planQuery = useQuery(imagePlanQueryOptions(client, identity, { enabled: image.status === "READY" && !deleting }))
-  const plan = planQuery.data
-  const editor = draft ?? recovery ?? (plan ? editorFromPlan(plan) : null)
+  const plan = useWorkspacePlan(image.caseId, image.id)
+  const editor = draft ?? (plan ? editorFromPlan(plan) : null)
   const dimensions = image.widthPx && image.heightPx ? { widthPx: image.widthPx, heightPx: image.heightPx } : null
   const issue = calibrationGeometryIssue(image)
   const otherIntent = useOtherImagePlanDraft(image.caseId, image.id, "calibration")
   const interactionAvailable = image.status === "READY" && ready && !issue && !deleting && !locked && !otherIntent && !planQuery.isFetching
   const canEdit = interactionAvailable && Boolean(plan) && !planQuery.isError
   const canRetryRead = interactionAvailable && planQuery.isError
-  const hasChanges = Boolean(editor && (plan ? editorHasChanges(editor, plan) : draft || recovery))
+  const hasChanges = Boolean(editor && (plan ? editorHasChanges(editor, plan) : draft))
   const input = editor && calibrationFromEditor(editor)
   const needsRebase = Boolean(editor && plan && editor.baseRevision !== plan.revision)
   const canSave = canEdit && hasChanges && Boolean(input) && !needsRebase
-  const product = calibrationProductState({ plan, imageId: image.id, receipt, dirty: hasChanges, needsRebase,
+  const product = calibrationProductState({ plan, imageId: image.id, receipt: IDLE_CALIBRATION_SAVE, dirty: hasChanges, needsRebase,
     pending: planQuery.isPending, readError: planQuery.isError, available: image.status === "READY" && ready && !issue && !deleting })
 
   function update(change: (current: CalibrationEditor) => CalibrationEditor) {
@@ -61,37 +58,35 @@ function useImageCalibration(image: CaseImage, ready: boolean, caseLocked: boole
     if (dimensions) update(current => ({ ...current, kind: marker.kind, geometry: markerToGeometry(marker, dimensions, current.geometry), linePlacementRequired: false }))
   }
   function discard() {
-    if (locked || isCalibrationSaveLocked(client, image.caseId, image.id)) return false
-    // The calibration editor cannot discard another feature's unresolved intent.
-    const currentReceipt = client.getQueryData<CalibrationSaveState>(keys.imagePlanSave(image.caseId, image.id))
-    if (currentReceipt?.edit && currentReceipt.phase !== "saved" && currentReceipt.phase !== "idle") return false
-    const mustReload = receipt.phase === "conflict" && (!receipt.currentRevision || !plan || plan.revision < receipt.currentRevision)
+    if (locked || isPlanEditingLocked(client, image.caseId, image.id)) return false
     client.setQueryData(draftKey, null)
-    if (!currentReceipt?.edit) client.setQueryData(keys.imagePlanSave(image.caseId, image.id), IDLE_CALIBRATION_SAVE)
-    if (mustReload) void client.resetQueries({ queryKey: keys.imagePlan(image.caseId, image.id), exact: true })
     return true
   }
-  function command(): SaveCalibrationInput | null {
-    if (!canSave || !editor || !input) return null
-    const current = client.getQueryData<ImagePlan>(keys.imagePlan(image.caseId, image.id))
-    return current?.revision === editor.baseRevision ? { baseRevision: editor.baseRevision, calibration: input } : null
+  /** Apply the scale in the workspace. It is saved with every other pending change. */
+  function conclude(): CalibrationInput | null {
+    const current = workspacePlan(client, image.caseId, image.id)
+    if (!canSave || !editor || !input || !dimensions || current?.revision !== editor.baseRevision
+      || isPlanEditingLocked(client, image.caseId, image.id)) return null
+    const matrix = JSON.stringify([image.widthPx, image.heightPx, image.kind, image.pixelSpacingMm, image.imagerPixelSpacingMm])
+    const result = workspacePlanSaving(client, identity, matrix).stage(recalibrationChanges(current.document, input, dimensions))
+    if (result !== "staged" && result !== "unchanged") return null
+    client.setQueryData(draftKey, null)
+    return input
   }
   const marker = dimensions && editor ? geometryToMarker(editor.geometry, dimensions) : null
 
-  return { planQuery, plan, receipt, planReceipt, editor, issue, canEdit, canRetryRead, canSave, hasChanges, locked, deleting, needsRebase, marker, save, command, discard, otherIntent,
+  return { planQuery, plan, editor, issue, canEdit, canRetryRead, canSave, hasChanges, locked, deleting, needsRebase, marker, conclude, discard, otherIntent,
     ...product,
     changeMarker, changeKind: (kind: CalibrationMarker["kind"]) => { if (dimensions) update(current => changeEditorMarkerKind(current, kind, dimensions)) },
     changeReference: (reference: string) => update(current => ({ ...current, reference })),
     changeUnit: (unit: CalibrationEditor["unit"]) => update(current => ({ ...current, unit, reference: convertReferenceUnit(current.reference, current.unit, unit) })),
     placeMarker: () => { if (dimensions) update(current => ({ ...current,
       geometry: markerToGeometry(defaultReferenceMarker(current.kind, dimensions), dimensions, current.geometry) })) },
-    initializeMarker: () => {
-      if (dimensions && !plan?.document.calibration) update(current =>
-        current.geometry || current.reference.trim() || current.kind !== "line" ? current : {
-          ...current, geometry: markerToGeometry(defaultReferenceMarker("line", dimensions), dimensions),
-        })
-    },
-    check: () => { if (!deleting && receipt.phase === "uncertain" && receipt.draft) save.mutate({ input: receipt.draft, checkOnly: true }) },
+    /** Every calibration measures a new line. A saved one only lends its known size; otherwise the usual 2.5 cm marker. */
+    startLine: (line: DistanceGeometry | null) => { if (dimensions) update(current => ({ ...current, kind: "line", linePlacementRequired: false,
+      ...(current.reference.trim() ? {} : { reference: "25", unit: "mm" as const }),
+      geometry: line ? { kind: "REFERENCE_LINE", start: line.start, end: line.end }
+        : markerToGeometry(defaultReferenceMarker("line", dimensions), dimensions) })) },
     refresh: () => { if (!locked && !deleting) void planQuery.refetch() },
   }
 }

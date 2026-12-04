@@ -1,31 +1,30 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useEffect, useRef } from "react"
 
 import { angleCommandFromEditor, angleEditorFromCommand, angleEditorGeometry, angleEditorHasChanges, angleObject,
   changeAngleGeometry, nextAngleLabel, placeAnglePoint, type AngleEditor } from "../lib/angle-editor"
 import type { AngleGeometry } from "../lib/angle-geometry"
 import { angleFromKeyboard, angleInNormalized, angleInPixels, type AngleAdjustmentTarget } from "../lib/angle-interaction"
-import { acknowledgeAngleAutosave, canContinueAngleAutosave } from "../lib/angle-autosave"
 import { angleWithDegrees } from "../lib/angle-value-adjustment"
 import { centeredAngleGeometry, type AnglePlacementStep } from "../lib/angle-placement"
 import { calibrationGeometryIssue } from "../lib/calibration-editor"
 import { hasConfirmedImageScale } from "../lib/calibration-product-state"
-import { IDLE_CALIBRATION_SAVE, isCalibrationSaveLocked, isPlanImageDeleted, type ImagePlanSaveState } from "../lib/calibration-save-state"
+import { IDLE_CALIBRATION_SAVE, isPlanImageDeleted, type ImagePlanSaveState } from "../lib/calibration-save-state"
 import { isCaseDeletionLocked } from "../lib/case-deletion"
-import { IDLE_DELETION, isImageDeletionBlocking, isImageDeletionLocked, type ImageDeletionState } from "../lib/image-deletion"
+import { IDLE_DELETION, isImageDeletionBlocking, type ImageDeletionState } from "../lib/image-deletion"
 import { closeOtherCleanMeasurementEditor, hasOtherImagePlanDraft } from "../lib/image-plan-draft"
 import { imagePlanQueryOptions } from "../lib/image-plan-query-options"
-import { discardPlanEditSave, isImagePlanSaveInFlight, subscribeImagePlanSave, requestPlanEditSave } from "../lib/image-plan-saving"
-import { hasUniquePlanObjectIds, isAngleCommand, type SaveAngleInput } from "../schemas/image-plan-command.schema"
+import { blocksPlanEditing, isPlanEditingLocked, workspacePlan } from "../lib/workspace-plan-draft"
+import { concludePlanEdit } from "../lib/workspace-plan-saving"
+import { hasUniquePlanObjectIds, type SaveAngleInput } from "../schemas/image-plan-command.schema"
 import { PlanAngleInputSchema, type ImagePlan } from "../schemas/image-plan.schema"
 import type { CaseImage } from "../types/case-image"
 import type { ImagePoint } from "../types/case-workspace"
 import { casesQueryKeys as keys } from "./cases-query-keys"
-import { useAngleSaveRecovery } from "./use-angle-save-recovery"
 import { useOtherImagePlanDraft } from "./use-image-plan-drafts"
-import { useWorkspaceCacheValue, useWorkspaceDraft, useWorkspaceSnapshot } from "./use-workspace-draft"
+import { useWorkspaceCacheValue, useWorkspaceDraft, useWorkspacePlan, useWorkspaceSnapshot } from "./use-workspace-draft"
 
 function useImageAngle(image: CaseImage, ready: boolean, caseLocked: boolean, options: { active: boolean; calibrationEditing: boolean }) {
   const client = useQueryClient()
@@ -42,32 +41,18 @@ function useImageAngle(image: CaseImage, ready: boolean, caseLocked: boolean, op
     scope.current = { client, ...identity, draftQuery, active: options.active, available, generation: scope.current.generation + 1 }
   }
   const context = scope.current, generation = context.generation
-  const mounted = useRef(false), submitting = useRef<object | null>(null)
+  const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const captured = useAngleSaveRecovery(image, caseLocked)
   const deletion = useQuery<ImageDeletionState>({ queryKey: keys.imageDeletion(image.caseId, image.id), queryFn: async () => IDLE_DELETION,
     enabled: false, initialData: IDLE_DELETION, gcTime: Infinity }).data
   const deleting = caseLocked || ["deleting", "checking", "uncertain", "deleted"].includes(deletion.phase)
   const planQuery = useQuery(imagePlanQueryOptions(client, identity, { enabled: image.status === "READY" && !deleting }))
-  const subscribeWriter = useCallback((notify: () => void) => subscribeImagePlanSave(client,
-    { caseId: image.caseId, imageId: image.id }, notify), [client, image.caseId, image.id])
-  const writerPending = useSyncExternalStore(subscribeWriter, () => isImagePlanSaveInFlight(client, identity), () => false)
-  const plan = useWorkspaceSnapshot<ImagePlan>("image-plan", image.caseId, image.id) ?? undefined
+  const plan = useWorkspacePlan(image.caseId, image.id)
   const planReceipt = useWorkspaceSnapshot<ImagePlanSaveState>("image-plan-save", image.caseId, image.id) ?? IDLE_CALIBRATION_SAVE
-  const receipt = isAngleCommand(planReceipt.edit) ? planReceipt : IDLE_CALIBRATION_SAVE
-  const automatic = useRef<{ generation: number; command: SaveAngleInput } | null>(null)
   const otherIntent = useOtherImagePlanDraft(image.caseId, image.id, "angle")
-  const localEditor = draft ?? (captured.active && captured.command ? angleEditorFromCommand(captured.command) : null)
-  const activeAutomatic = automatic.current?.generation === generation ? automatic.current.command
-    : writerPending && ["saving", "saved"].includes(planReceipt.phase) && isAngleCommand(planReceipt.edit) ? planReceipt.edit : undefined
-  const continuing = canContinueAngleAutosave(localEditor, activeAutomatic, plan, planReceipt)
-  const editor = continuing && localEditor && activeAutomatic && plan && plan.revision !== localEditor.baseRevision
-    ? acknowledgeAngleAutosave(localEditor, activeAutomatic, plan) : localEditor
+  const editor = draft
   const issue = calibrationGeometryIssue(image)
-  const save = useMutation({ mutationFn: ({ input, owner }: { input: SaveAngleInput; owner: typeof context }) =>
-    requestPlanEditSave(owner.client, owner, input), retry: false, networkMode: "always" })
-  const mutationPending = save.isPending && save.variables?.owner === context
-  const locked = mutationPending || writerPending || captured.pending || isCalibrationSaveLocked(client, image.caseId, image.id)
+  const locked = blocksPlanEditing(planReceipt)
   const target = editor && editor.kind !== "angle-create" && plan ? angleObject(plan, editor.id) : null
   const targetEditable = !editor || editor.kind === "angle-create" || Boolean(target && !target.locked)
   const hasChanges = Boolean(editor && angleEditorHasChanges(editor, plan))
@@ -75,10 +60,10 @@ function useImageAngle(image: CaseImage, ready: boolean, caseLocked: boolean, op
   const canSelect = options.active && image.status === "READY" && ready && !options.calibrationEditing && !deleting && !locked && !otherIntent
     && Boolean(plan && hasUniquePlanObjectIds(plan.document))
   const canAdjust = options.active && available && !deleting && !otherIntent && !issue && !planQuery.isError
-    && targetEditable && !needsRebase && (!locked || continuing) && receipt.phase !== "conflict" && hasConfirmedImageScale(plan, image.id)
+    && targetEditable && !needsRebase && !locked && hasConfirmedImageScale(plan, image.id)
     && Boolean(plan && hasUniquePlanObjectIds(plan.document))
-  const canEdit = canAdjust && (!locked || continuing) && (!planQuery.isFetching || Boolean(editor?.autosave && !editor.autosave.paused))
-  const canSave = canEdit && !locked && !planQuery.isFetching && hasChanges && Boolean(editor && angleCommandFromEditor(editor))
+  const canEdit = canAdjust
+  const canSave = canEdit && hasChanges && Boolean(editor && angleCommandFromEditor(editor))
   const canRetryRead = options.active && ready && image.status === "READY" && !deleting && !locked && !otherIntent && !planQuery.isFetching
   const selectedId = editor?.id ?? (plan && selection ? angleObject(plan, selection)?.id ?? null : null)
 
@@ -90,40 +75,21 @@ function useImageAngle(image: CaseImage, ready: boolean, caseLocked: boolean, op
       && !isPlanImageDeleted(client, identity) && !isCaseDeletionLocked(client, image.caseId)
       && !["deleting", "checking", "uncertain", "deleted"].includes(client.getQueryData<ImageDeletionState>(keys.imageDeletion(image.caseId, image.id))?.phase ?? "idle")
   }
-  function currentEditor(): AngleEditor | null {
-    const stored = client.getQueryData<AngleEditor | null>(draftKey)
-    if (stored) {
-      const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id)) ?? IDLE_CALIBRATION_SAVE
-      const command = automatic.current?.generation === generation ? automatic.current.command
-        : isImagePlanSaveInFlight(client, identity) && ["saving", "saved"].includes(receipt.phase) && isAngleCommand(receipt.edit) ? receipt.edit : undefined
-      const current = client.getQueryData<ImagePlan>(planKey)
-      return command && current && stored.baseRevision !== current.revision && canContinueAngleAutosave(stored, command, current, receipt)
-        ? acknowledgeAngleAutosave(stored, command, current) : stored
-    }
-    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
-    return receipt && isAngleCommand(receipt.edit) && receipt.phase !== "idle" && receipt.phase !== "saved"
-      ? angleEditorFromCommand(receipt.edit) : null
-  }
-  function editableNow(localAdjustment = false): ImagePlan | null {
-    const current = client.getQueryData<ImagePlan>(planKey)
+  const currentEditor = () => client.getQueryData<AngleEditor | null>(draftKey) ?? null
+  function editableNow(): ImagePlan | null {
+    const current = workspacePlan(client, image.caseId, image.id)
     const cachedImage = client.getQueryData<CaseImage[]>(keys.images(image.caseId))?.find(item => item.id === image.id)
-    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id)) ?? IDLE_CALIBRATION_SAVE
-    const input = automatic.current?.generation === generation ? automatic.current.command
-      : isImagePlanSaveInFlight(client, identity) && ["saving", "saved"].includes(receipt.phase) && isAngleCommand(receipt.edit) ? receipt.edit : undefined
-    const ownAdjustment = localAdjustment && canContinueAngleAutosave(currentEditor(), input, current, receipt)
-    return live() && canEdit && (submitting.current !== context || ownAdjustment) && current && hasConfirmedImageScale(current, image.id) && hasUniquePlanObjectIds(current.document)
+    return live() && canEdit && current && hasConfirmedImageScale(current, image.id) && hasUniquePlanObjectIds(current.document)
       && (!cachedImage || cachedImage.status === "READY" && !calibrationGeometryIssue(cachedImage))
-      && (!isImageDeletionLocked(client, image.caseId, image.id) || ownAdjustment && !isImageDeletionBlocking(client, image.caseId, image.id)) && (!isImagePlanSaveInFlight(client, identity) || ownAdjustment)
+      && !isImageDeletionBlocking(client, image.caseId, image.id) && !isPlanEditingLocked(client, image.caseId, image.id)
       && !hasOtherImagePlanDraft(client, image.caseId, image.id, "angle")
-      && client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))?.phase !== "conflict"
-      && (client.getQueryState(planKey)?.fetchStatus !== "fetching" || localAdjustment && Boolean(currentEditor()?.autosave))
       && client.getQueryState(planKey)?.status !== "error" ? current : null
   }
   function select(id: string | null): boolean {
-    const current = client.getQueryData<ImagePlan>(planKey), active = currentEditor()
+    const current = workspacePlan(client, image.caseId, image.id), active = currentEditor()
     const sameSelection = active?.id.toLowerCase() === id?.toLowerCase()
-    if (!live() || !canSelect || submitting.current === context || !current || !hasUniquePlanObjectIds(current.document)
-      || isImageDeletionLocked(client, image.caseId, image.id) || isImagePlanSaveInFlight(client, identity)
+    if (!live() || !canSelect || !current || !hasUniquePlanObjectIds(current.document)
+      || isImageDeletionBlocking(client, image.caseId, image.id) || isPlanEditingLocked(client, image.caseId, image.id)
       || hasOtherImagePlanDraft(client, image.caseId, image.id, "angle")
       || (active && !sameSelection && angleEditorHasChanges(active, current))) return false
     const selected = id ? angleObject(current, id) : null
@@ -171,11 +137,6 @@ function useImageAngle(image: CaseImage, ready: boolean, caseLocked: boolean, op
       || (active && (active.kind !== "angle-update" || active.id.toLowerCase() !== id.toLowerCase() || active.baseRevision !== baseRevision))) return false
     const target = angleObject(current, id)
     if (!target || target.locked || !closeOtherCleanMeasurementEditor(client, image.caseId, image.id, "angle")) return false
-    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
-    if (receipt && receipt.phase !== "idle" && receipt.phase !== "saved") {
-      if (receipt.phase !== "error" || !isAngleCommand(receipt.edit) || receipt.edit.id.toLowerCase() !== target.id.toLowerCase()
-        || !discardPlanEditSave(client, identity, receipt.edit)) return false
-    }
     client.setQueryData<AngleEditor>(draftKey, { kind: "angle-delete", id: target.id, baseRevision })
     client.setQueryData(selectionKey, target.id)
     return true
@@ -202,7 +163,7 @@ function useImageAngle(image: CaseImage, ready: boolean, caseLocked: boolean, op
     return closeCleanEditor() && beginCreate(name)
   }
   function update(expectedId: string, change: (current: AngleEditor) => AngleEditor | null): boolean {
-    const current = editableNow(true), active = currentEditor()
+    const current = editableNow(), active = currentEditor()
     if (!current || !active || active.id !== expectedId || active.baseRevision !== current.revision) return false
     if (active.kind !== "angle-create") {
       const target = angleObject(current, active.id)
@@ -224,54 +185,33 @@ function useImageAngle(image: CaseImage, ready: boolean, caseLocked: boolean, op
   }
   function closeCleanEditor(): boolean {
     if (!live()) return false
-    const active = currentEditor(), current = client.getQueryData<ImagePlan>(planKey)
+    const active = currentEditor(), current = workspacePlan(client, image.caseId, image.id)
     if (!active) return true
-    if (captured.active || submitting.current === context || isImagePlanSaveInFlight(client, identity) || angleEditorHasChanges(active, current)) return false
+    if (isPlanEditingLocked(client, image.caseId, image.id) || angleEditorHasChanges(active, current)) return false
     client.setQueryData(draftKey, null)
     return true
   }
   function discard(): boolean {
-    if (!live() || submitting.current === context || isImageDeletionLocked(client, image.caseId, image.id) || isImagePlanSaveInFlight(client, identity)) return false
+    if (!live() || isImageDeletionBlocking(client, image.caseId, image.id) || isPlanEditingLocked(client, image.caseId, image.id)) return false
     const active = currentEditor()
     if (JSON.stringify(active) !== JSON.stringify(editor)) return false
-    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id))
-    const own = receipt && isAngleCommand(receipt.edit) && receipt.phase !== "idle" && receipt.phase !== "saved" ? receipt.edit : null
-    if (own && !discardPlanEditSave(client, identity, own)) return false
     if (!active) return true
     client.setQueryData(draftKey, null)
-    const current = client.getQueryData<ImagePlan>(planKey)
+    const current = workspacePlan(client, image.caseId, image.id)
     client.setQueryData(selectionKey, current && angleObject(current, active.id) ? active.id : null)
     return true
   }
-  async function submit(background = false): Promise<ImagePlanSaveState | null> {
-    if (!live() || submitting.current === context) return null
-    const input = command()
-    if (!input) return null
-    submitting.current = context
-    if (background) automatic.current = { generation, command: input }
-    try {
-      const result = await save.mutateAsync({ input, owner: context })
-      return live() ? result : { phase: "error", code: "CLINICAL_CONTEXT_CHANGED" }
-    }
-    finally { if (automatic.current?.generation === generation) automatic.current = null; if (submitting.current === context) submitting.current = null }
-  }
-
-  function scheduleAutosave(delay: number): AngleEditor | null {
-    if (!editableNow(true)) return null
-    const current = currentEditor()
-    if (!current || current.kind === "angle-delete" || !angleEditorGeometry(current) || !angleCommandFromEditor(current)) return null
-    const receipt = client.getQueryData<ImagePlanSaveState>(keys.imagePlanSave(image.caseId, image.id)) ?? IDLE_CALIBRATION_SAVE
-    const next = { ...current, autosave: { sequence: (current.autosave?.sequence ?? 0) + 1, dueAt: Date.now() + delay,
-      paused: current.baseRevision !== client.getQueryData<ImagePlan>(planKey)?.revision || !["idle", "saved", "saving"].includes(receipt.phase) } }
-    client.setQueryData(draftKey, next)
-    return next
-  }
-  function pauseAutosave(expectedSequence?: number, expectedId?: string) {
-    if (!live()) return
-    const current = client.getQueryData<AngleEditor | null>(draftKey)
-    if (current?.autosave && (expectedSequence === undefined || expectedSequence === current.autosave.sequence)
-      && (expectedId === undefined || expectedId === current.id)) client.setQueryData(draftKey,
-        { ...current, autosave: { ...current.autosave, paused: true } })
+  /** Conclude the open edit in the workspace. The editor stays on the same angle, ready for the next adjustment. */
+  async function submit(): Promise<ImagePlanSaveState | null> {
+    const input = live() ? command() : null, active = currentEditor()
+    if (!input || !active) return null
+    const result = concludePlanEdit(client, identity, JSON.stringify([image.widthPx, image.heightPx, image.kind, image.pixelSpacingMm, image.imagerPixelSpacingMm]), input)
+    if (result.phase !== "saved") return result
+    const geometry = angleEditorGeometry(active), saved = workspacePlan(client, image.caseId, image.id)
+    client.setQueryData<AngleEditor | null>(draftKey, (): AngleEditor | null => active.kind === "angle-delete" || !geometry ? null
+      : { kind: "angle-update", id: active.id, baseRevision: active.baseRevision, geometry, sessionId: active.sessionId, localSequence: active.localSequence })
+    client.setQueryData(selectionKey, saved && angleObject(saved, input.id)?.id || null)
+    return result
   }
 
   function nudge(target: AngleAdjustmentTarget, event: { key: string; shiftKey: boolean; altKey: boolean }, mirrored: boolean, expectedId: string) {
@@ -286,8 +226,8 @@ function useImageAngle(image: CaseImage, ready: boolean, caseLocked: boolean, op
   }
 
   function refreshRead() {
-    if (!live() || !canRetryRead || submitting.current === context || isCalibrationSaveLocked(client, image.caseId, image.id)
-      || isImageDeletionLocked(client, image.caseId, image.id) || hasOtherImagePlanDraft(client, image.caseId, image.id, "angle")) return
+    if (!live() || !canRetryRead || isPlanEditingLocked(client, image.caseId, image.id)
+      || isImageDeletionBlocking(client, image.caseId, image.id) || hasOtherImagePlanDraft(client, image.caseId, image.id, "angle")) return
     return planQuery.refetch()
   }
 
@@ -301,7 +241,7 @@ function useImageAngle(image: CaseImage, ready: boolean, caseLocked: boolean, op
 
   return { identity: context, planQuery, plan, editor, selectedId, contextGeneration: generation, geometry: editor ? angleEditorGeometry(editor) : null,
     placement: editor?.kind === "angle-create" ? editor.placement : null,
-    receipt, recovery: { ...captured, receipt, active: captured.active && !continuing, discard }, hasChanges, needsRebase, canEdit, canAdjust, canSelect, canSave, canRetryRead,
+    hasChanges, needsRebase, canEdit, canAdjust, canSelect, canSave, canRetryRead,
     canCreate: canEdit && !editor && Boolean(plan && plan.document.objects.length < 500), locked, deleting, otherIntent, issue,
     select, open, beginCreate, beginNew, beginUpdate: (id: string) => beginExisting(id, "angle-update"),
     beginDelete: (id: string, revision?: number) => beginExisting(id, "angle-delete", revision), confirmDelete,
@@ -310,7 +250,7 @@ function useImageAngle(image: CaseImage, ready: boolean, caseLocked: boolean, op
       editor.kind === "angle-create" && editor.placement.step === step ? placeAnglePoint(editor, point) : null),
     placeCentered: (expectedId: string, step: AnglePlacementStep) => update(expectedId, editor =>
       editor.kind === "angle-create" && editor.placement.step === step ? changeAngleGeometry(editor, centeredAngleGeometry()) : null),
-    command, scheduleAutosave, pauseAutosave, closeCleanEditor, discard, save: { ...save, isPending: mutationPending }, submit, nudge, refreshRead, setDegrees }
+    command, closeCleanEditor, discard, submit, nudge, refreshRead, setDegrees }
 }
 
 export { useImageAngle }

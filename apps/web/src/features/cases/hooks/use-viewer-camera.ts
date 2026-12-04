@@ -45,10 +45,13 @@ function useViewerCamera({ context, imageKey, widthPx, heightPx, mirrored, viewp
     const current = session.current
     if (!current) return
     const next = store.dispatch(current, command)
-    if (!consolidate) interaction.current = true
+    if (!consolidate && !interaction.current) {
+      interaction.current = true
+      latestVisual.current?.cameraAvailable()
+    }
     presentation.set(next)
     if (consolidate) setCamera(next)
-    if (command.type === "reset") { latestVisual.current?.cameraReset(); recordCamera() }
+    if (command.type === "reset") recordCamera()
   }
   useLayoutEffect(() => {
     const current = store.open({ organizationId: "workspace", caseId: imageKey, imageId: imageKey, matrixId: imageKey,

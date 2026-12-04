@@ -7,8 +7,6 @@ import { useEffect, useRef } from "react"
 import { toast } from "@/lib/notifications"
 import { isAngleCommand } from "../schemas/image-plan-command.schema"
 import type { ImageAngleState } from "./use-image-angle"
-import { angleEditorHasChanges } from "../lib/angle-editor"
-import { useMeasurementAutosave } from "./use-measurement-autosave"
 
 // Remain mounted while acknowledgement clears the editor. Checking delegates
 // to recovery: it already reports the outcome and never replays the write.
@@ -21,24 +19,17 @@ function useAngleSaveActions(angle: ImageAngleState, identity: { caseId: string;
   const current = () => mounted.current && scope.current.client === client
     && scope.current.caseId === identity.caseId && scope.current.imageId === identity.imageId
 
-  async function submit(checkOnly: boolean, automatic = false) {
+  async function submit(automatic = false) {
     if (!current() || pending.current) return
     const deleting = angle.editor?.kind === "angle-delete" || angle.command()?.kind === "angle-delete"
     pending.current = true
     try {
-      const result = await (checkOnly ? angle.recovery.check() : angle.submit(automatic))
+      const result = await angle.submit()
       if (!result || !current() || result.code === "CLINICAL_CONTEXT_CHANGED") return
       if (result.phase === "saved" && isAngleCommand(result.edit)) {
         if (automatic) return result
         onSaved(result.edit.id)
-        if (!checkOnly) {
-          if (result.code === "ANGLE_ALREADY_REMOVED") toast.info(t("recovery.alreadyRemoved"), { description: t("recovery.alreadyRemovedDescription") })
-          else {
-            const deleted = result.edit.kind === "angle-delete"
-            toast.success(t(deleted ? "recovery.deleted" : "recovery.saved"), { description: t(deleted ? "recovery.deletedDescription" : "recovery.savedDescription") })
-          }
-        }
-      } else if (!checkOnly && result.code !== "OPERATION_BLOCKED") {
+      } else if (result.code !== "OPERATION_BLOCKED") {
         const key = result.phase === "conflict" ? "recovery.conflict" : result.phase === "uncertain" ? "recovery.uncertain"
           : result.edit?.kind === "angle-delete" ? "deleteError" : "saveError"
         toast.error(t(`${key}Title`), { description: t(key === "saveError" || key === "deleteError" ? `${key}Description` : key) })
@@ -49,8 +40,7 @@ function useAngleSaveActions(angle: ImageAngleState, identity: { caseId: string;
     } finally { pending.current = false }
   }
 
-  const autosave = useMeasurementAutosave("angle", angle, () => submit(false, true), angleEditorHasChanges)
-  return { ...autosave, save: () => submit(false), check: () => submit(true) }
+  return { conclude: () => { void submit(true) }, save: () => submit() }
 }
 
 export { useAngleSaveActions }

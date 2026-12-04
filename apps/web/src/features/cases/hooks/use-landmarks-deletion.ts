@@ -6,12 +6,13 @@ import { useEffect, useRef, useState } from "react"
 
 import { toast } from "@/lib/notifications"
 import type { LandmarksEditor } from "../lib/landmarks-editor"
-import { isImageDeletionLocked } from "../lib/image-deletion"
-import { landmarksMatches, type ImagePlan, type TploLandmarksInput } from "../schemas/image-plan.schema"
+import { isImageDeletionBlocking } from "../lib/image-deletion"
+import { landmarksMatches, type TploLandmarksInput } from "../schemas/image-plan.schema"
 import type { CaseImage } from "../types/case-image"
 import { casesQueryKeys as keys } from "./cases-query-keys"
 import type { ImageLandmarksState, LandmarksClearCommand } from "./use-image-landmarks"
 import type { useLandmarksSaveActions } from "./use-landmarks-save-actions"
+import { workspacePlan } from "../lib/workspace-plan-draft"
 
 type LandmarksDeletionRequest = {
   baseRevision: number; landmarks: TploLandmarksInput | null; editor: LandmarksEditor | null
@@ -39,27 +40,21 @@ function useLandmarksDeletion(image: CaseImage, landmarks: ImageLandmarksState, 
     baseRevision: draft.baseRevision, landmarks: scoped?.baseRevision === draft.baseRevision ? scoped.landmarks : landmarks.plan?.document.tplo_landmarks ?? null,
     editor: null, client, caseId: image.caseId, imageId: image.id, query, generation,
   } : scoped
-  const saved = landmarks.receipt.phase === "saved" && landmarks.receipt.edit?.kind === "landmarks-clear"
-    && candidate?.baseRevision === landmarks.receipt.edit.baseRevision
-  const request = saved ? null : candidate
-  const phase = draft ? landmarks.receipt.phase : "idle"
-  const pending = landmarks.save.isPending || landmarks.recovery.pending
-  const checkOnly = Boolean(draft && ["uncertain", "saving", "checking"].includes(phase))
+  const request = candidate
   const target = landmarks.plan?.document.tplo_landmarks
   const staleEditor = Boolean(request && !draft && JSON.stringify(request.editor) !== JSON.stringify(landmarks.editor))
-  const conflict = Boolean(request && (phase === "conflict" || landmarks.plan && landmarks.plan.revision !== request.baseRevision
+  const conflict = Boolean(request && (landmarks.plan && landmarks.plan.revision !== request.baseRevision
     || !target || request.landmarks && !landmarksMatches(target, request.landmarks)))
-  const canCancel = Boolean(request && !pending && !landmarks.locked && !landmarks.deleting && (!draft || landmarks.recovery.canDiscard || phase === "idle"))
-  const canConfirm = Boolean(request && !pending && !landmarks.deleting && !staleEditor && (checkOnly ? landmarks.recovery.canCheck
-    : landmarks.planQuery.isError ? landmarks.canRetryRead : !landmarks.planQuery.isFetching && landmarks.plan
+  const canCancel = Boolean(request && !landmarks.locked && !landmarks.deleting)
+  const canConfirm = Boolean(request && !landmarks.deleting && !staleEditor && (landmarks.planQuery.isError ? landmarks.canRetryRead : !landmarks.planQuery.isFetching && landmarks.plan
       && (conflict || (draft ? landmarks.canSave : landmarks.canClear))))
 
   function canRequest() {
     return Boolean(query && !request && landmarks.canClear && landmarks.plan?.document.tplo_landmarks)
   }
   function open() {
-    if (!current() || busy.current || !canRequest() || !query || !landmarks.plan || isImageDeletionLocked(client, image.caseId, image.id)) return
-    const latest = client.getQueryData<ImagePlan>(planKey), target = latest?.document.tplo_landmarks
+    if (!current() || busy.current || !canRequest() || !query || !landmarks.plan || isImageDeletionBlocking(client, image.caseId, image.id)) return
+    const latest = workspacePlan(client, image.caseId, image.id), target = latest?.document.tplo_landmarks
     if (!latest || latest.imageId.toLowerCase() !== image.id.toLowerCase() || latest.revision !== landmarks.plan.revision || !target
       || !landmarksMatches(target, landmarks.plan.document.tplo_landmarks ?? null)
       || client.getQueryState(planKey)?.status !== "success" || client.getQueryState(planKey)?.fetchStatus === "fetching") return
@@ -69,7 +64,7 @@ function useLandmarksDeletion(image: CaseImage, landmarks: ImageLandmarksState, 
   function close(expectedGeneration = generation) {
     setRequested(null)
     requestAnimationFrame(() => {
-      if (!sameIdentity() || scope.current.generation !== expectedGeneration || isImageDeletionLocked(client, image.caseId, image.id)) return
+      if (!sameIdentity() || scope.current.generation !== expectedGeneration || isImageDeletionBlocking(client, image.caseId, image.id)) return
       (document.querySelector<HTMLButtonElement>("[data-landmarks-delete]:not(:disabled)")
         ?? document.querySelector<HTMLButtonElement>("[data-landmarks-tool]:not(:disabled):not([aria-disabled=true])")
         ?? document.querySelector<HTMLElement>("[data-calibration-viewport]"))?.focus({ preventScroll: true })
@@ -82,16 +77,11 @@ function useLandmarksDeletion(image: CaseImage, landmarks: ImageLandmarksState, 
   }
   async function confirm() {
     if (!current() || busy.current || !request || !canConfirm
-      || !checkOnly && isImageDeletionLocked(client, image.caseId, image.id)) return
+      || isImageDeletionBlocking(client, image.caseId, image.id)) return
     busy.current = true
     try {
-      if (checkOnly) {
-        const result = await actions.check()
-        if (current() && result?.phase === "saved") setRequested(null)
-        return
-      }
       if (landmarks.planQuery.isError) { await landmarks.refreshRead(); return }
-      const latest = client.getQueryData<ImagePlan>(planKey)
+      const latest = workspacePlan(client, image.caseId, image.id)
       if (!latest || latest.imageId.toLowerCase() !== image.id.toLowerCase() || client.getQueryState(planKey)?.status !== "success"
         || client.getQueryState(planKey)?.fetchStatus === "fetching") return
       if (!draft && JSON.stringify(client.getQueryData<LandmarksEditor | null>(draftKey) ?? null) !== JSON.stringify(request.editor)) return
@@ -118,7 +108,7 @@ function useLandmarksDeletion(image: CaseImage, landmarks: ImageLandmarksState, 
     } finally { busy.current = false }
   }
 
-  return { request, committed: Boolean(draft), phase, pending, checkOnly, conflict, staleEditor,
+  return { request, committed: Boolean(draft), conflict, staleEditor,
     dirty: Boolean(request && !draft && landmarks.hasChanges), readError: landmarks.planQuery.isError,
     canConfirm, canCancel, canRequest, open, cancel, confirm }
 }

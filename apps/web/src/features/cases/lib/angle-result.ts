@@ -3,7 +3,7 @@ import { angleHasValidArms } from "./angle-geometry"
 
 type AngleObject = Extract<ImagePlan["document"]["objects"][number], { type: "ANGLE" }>
 type AngleResult =
-  | { status: "available"; degrees: number }
+  | { status: "available"; degrees: number; preview?: true }
   | { status: "unavailable"; reason: "missing" | "calibration" | "dimensions" | "invalid" | "unverified" }
 type SavedAngle = { angle: AngleObject; result: AngleResult }
 

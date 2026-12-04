@@ -5,9 +5,11 @@ import { Download, Hand, Maximize2, Minimize2, RotateCw } from "lucide-react"
 import type { KeyboardEvent, ReactNode } from "react"
 
 import { cn } from "@/lib/utils"
-import { ViewerButton } from "./viewer-toolbar"
+import { ViewerButton, ViewerMenuChevron, VIEWER_MENU_SURFACE_CLASS_NAME, VIEWER_MENU_CONTROL_CLASS_NAME, VIEWER_MENU_ITEM_CLASS_NAME } from "./viewer-toolbar"
 
 type ViewerTopToolbarProps = {
+  panelMenu?: ReactNode
+  recovery?: ReactNode
   label: string; tool: "mark" | "pan"; toolActive: boolean; readOnly: boolean; disabled: boolean
   markLabel: string; panLabel: string; panHint: string; toolsLabel: string
   onMark: () => void; onPan: () => void
@@ -17,8 +19,8 @@ type ViewerTopToolbarProps = {
   portalContainer: HTMLElement | null
 }
 
-const actionClass = "size-8 rounded-[var(--radius-token-sm)] text-[var(--color-paper-white)] hover:bg-white/10 focus-visible:ring-[var(--case-progress-label-active)] [&_svg]:size-4"
-const menuItemClass = "flex min-h-8 cursor-default items-center gap-2 rounded-[var(--radius-token-sm)] px-3 text-xs outline-none data-[highlighted]:bg-white/10 data-[disabled]:opacity-40 [&_svg]:size-4"
+const actionClass = "size-8"
+const menuItemClass = cn(VIEWER_MENU_ITEM_CLASS_NAME, "cursor-default data-[highlighted]:bg-white/10 data-[disabled]:opacity-40")
 
 function SelectionIcon() {
   return <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none">
@@ -44,7 +46,8 @@ function moveToolbarFocus(event: KeyboardEvent<HTMLDivElement>) {
 function ViewerTopToolbar(props: ViewerTopToolbarProps) {
   const mark = props.tool === "mark", toolLabel = mark ? props.markLabel : props.panLabel
   return <div role="toolbar" aria-label={props.label} aria-orientation="horizontal" onKeyDown={moveToolbarFocus}
-    className="flex max-w-full shrink-0 items-center gap-0.5 rounded-[var(--radius-token-md)] border border-white/10 bg-[var(--color-midnight)] p-0.5 text-[var(--color-paper-white)] shadow-sm">
+    className={cn(VIEWER_MENU_SURFACE_CLASS_NAME, "flex max-w-full shrink-0 items-center gap-0.5 p-0.5")}>
+    {props.panelMenu}
     <div role="group" aria-label={props.toolsLabel} className={cn("flex shrink-0 items-center rounded-[var(--radius-token-sm)]", props.toolActive && "bg-[var(--case-progress-label-active)] text-[var(--color-paper-white)]")}>
       <ViewerButton label={toolLabel} title={mark ? toolLabel : props.panHint} disabled={props.disabled} active={props.toolActive}
         onClick={mark ? props.onMark : props.onPan}
@@ -54,13 +57,13 @@ function ViewerTopToolbar(props: ViewerTopToolbarProps) {
       {!props.readOnly ? <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <button type="button" aria-label={props.toolsLabel} title={props.toolsLabel} disabled={props.disabled}
-            className="flex h-8 w-5 shrink-0 items-center justify-center rounded-[var(--radius-token-sm)] outline-none hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-[var(--case-progress-label-active)] disabled:opacity-40">
-            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"><path fill="currentColor" d="M13.647 10.647a.5.5 0 0 1 .707.707l-2.5 2.5a.5.5 0 0 1-.707 0l-2.5-2.5a.5.5 0 0 1 .707-.707l2.146 2.146z" /></svg>
+            className={cn(VIEWER_MENU_CONTROL_CLASS_NAME, "flex h-8 w-5 shrink-0 items-center justify-center")}>
+            <ViewerMenuChevron />
           </button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal container={props.portalContainer}>
           <DropdownMenu.Content align="start" sideOffset={8} collisionPadding={8}
-            className="z-50 min-w-52 rounded-[var(--radius-token-md)] border border-white/10 bg-[var(--color-midnight)] p-1 text-[var(--color-paper-white)] shadow-md">
+            className={cn(VIEWER_MENU_SURFACE_CLASS_NAME, "z-50 min-w-52 p-1 shadow-md")}>
             <DropdownMenu.RadioGroup value={props.tool} onValueChange={value => { if (value === "mark") props.onMark(); else props.onPan() }}>
               <DropdownMenu.RadioItem value="mark" disabled={props.disabled} className={menuItemClass}>
                 <SelectionIcon /><span className="flex-1">{props.markLabel}</span><DropdownMenu.ItemIndicator aria-hidden="true">✓</DropdownMenu.ItemIndicator>
@@ -83,6 +86,7 @@ function ViewerTopToolbar(props: ViewerTopToolbarProps) {
     <ToolbarAction label={props.fullscreenLabel} disabled={props.disabled} onClick={props.onFullscreen}>
       {props.fullscreen ? <Minimize2 aria-hidden="true" strokeWidth={1.5} /> : <Maximize2 aria-hidden="true" strokeWidth={1.5} />}
     </ToolbarAction>
+    {props.recovery}
   </div>
 }
 

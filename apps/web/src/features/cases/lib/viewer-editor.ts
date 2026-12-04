@@ -18,6 +18,7 @@ import { tploInPixels, tploInNormalized, type TploGeometry } from "./tplo-geomet
 import type { TploAdjustmentTarget, TploPickObject } from "./tplo-interaction"
 import { tploPlacementInPixels, type TploPlacement } from "./tplo-placement"
 import type { TploPlacementStep } from "./tplo-editor"
+import type { ViewerScenePicking } from "./scene-selection"
 
 type ViewerTool = "mark" | "pan"
 type ViewerOverlayView = ImageDimensions & { scale: number; mirrored: boolean; rotation?: number; activeGesture?: boolean }
@@ -45,27 +46,28 @@ type ViewerEditor =
       onPointerActivity?: (active: boolean) => void;
       onMarkerChange: (marker: CalibrationMarker) => void })
   | (EditorControls & { kind: "distance"; id: string; geometry: DistanceGeometry | null; intent?: "create" | "update";
-      sessionKey?: string; geometrySequence?: number; onViewportActivity?: (inside: boolean) => void
+      lockAngle?: boolean;
+      sessionKey?: string; geometrySequence?: number;
       picking?: DistancePicking; keyboardTarget?: DistanceAdjustmentTarget; onKeyboardTargetChange?: (target: DistanceAdjustmentTarget) => void;
       onGeometryPreview?: (geometry: DistanceGeometry | null) => void;
       onPointerActivity?: (active: boolean) => void
       onGeometryChange: (geometry: DistanceGeometry, source: "pointer" | "keyboard") => void })
   | (EditorControls & { kind: "angle"; id: string; baseRevision: number; contextGeneration: number; geometry: AngleGeometry | null;
-      sessionKey?: string; geometrySequence?: number; onPointerActivity?: (active: boolean) => void; onViewportActivity?: (inside: boolean) => void;
+      sessionKey?: string; geometrySequence?: number; onPointerActivity?: (active: boolean) => void;
       placement?: AnglePlacement; onPlacePoint?: (point: ImagePoint, step: AnglePlacementStep) => void; onPlaceCentered?: () => void;
       picking?: AnglePicking;
       keyboardTarget?: AngleAdjustmentTarget; onKeyboardTargetChange?: (target: AngleAdjustmentTarget) => void;
       onGeometryPreview?: (geometry: AngleGeometry | null) => void;
       onGeometryChange: (geometry: AngleGeometry) => void })
   | (EditorControls & { kind: "circle"; id: string; baseRevision: number; contextGeneration: number; geometry: CircleGeometry | null;
-      sessionKey?: string; geometrySequence?: number; onPointerActivity?: (active: boolean) => void; onViewportActivity?: (inside: boolean) => void;
+      sessionKey?: string; geometrySequence?: number; onPointerActivity?: (active: boolean) => void;
       placement?: CirclePlacement; onPlacePoint?: (point: ImagePoint, step: CirclePlacementStep) => void; onPlaceCentered?: () => void;
       picking?: CirclePicking; keyboardTarget?: CircleAdjustmentTarget; onKeyboardTargetChange?: (target: CircleAdjustmentTarget) => void;
       onGeometryPreview?: (geometry: CircleGeometry | null) => void;
       onGeometryChange: (geometry: CircleGeometry) => void })
   | (EditorControls & { kind: "landmarks"; baseRevision: number; contextGeneration: number; geometry: LandmarksGeometry | null;
       onDeselect?: () => void;
-      sessionKey?: string; geometrySequence?: number; onPointerActivity?: (active: boolean) => void; onViewportActivity?: (inside: boolean) => void;
+      sessionKey?: string; geometrySequence?: number; onPointerActivity?: (active: boolean) => void;
       placement?: LandmarksPlacementState; onPlacePoint?: (point: ImagePoint, name: LandmarksPointName) => void;
       keyboardTarget?: LandmarksAdjustmentTarget; onKeyboardTargetChange?: (target: LandmarksAdjustmentTarget) => void;
       onGeometryPreview?: (geometry: LandmarksGeometry | null) => void;
@@ -126,5 +128,17 @@ function viewerEditorInPixels(editor: ViewerEditor, dimensions: ImageDimensions)
   }
 }
 
-export { viewerEditorInPixels }
+/** Without a workspace scene, a viewer can only select objects of its own editor's family. */
+function editorScenePicking(editor: ViewerEditor): ViewerScenePicking {
+  if (editor.kind === "landmarks") return { selection: { family: "landmarks" }, canSelect: () => false, onSelect: () => {}, onDeselect: editor.onDeselect }
+  const picking = "picking" in editor ? editor.picking : undefined
+  if (!picking) return { selection: null, canSelect: () => false, onSelect: () => {} }
+  const family = "lines" in picking ? "distance" : "angles" in picking ? "angle" : "circles" in picking ? "circle" : "tplo"
+  return { selection: picking.selectedId ? { family, id: picking.selectedId } : null,
+    canSelect: target => target.family === family && picking.enabled,
+    onSelect: target => { if (target.family === family) picking.onSelect(target.id) },
+    onDeselect: picking.onDeselect, tplos: "objects" in picking ? picking.objects : undefined }
+}
+
+export { editorScenePicking, viewerEditorInPixels }
 export type { ViewerEditor, ViewerTool, ViewerOverlayView }

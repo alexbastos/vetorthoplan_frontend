@@ -6,7 +6,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier === "paper/dist/paper-core") return next(`${specifier}.js`, context)
   return next(specifier.startsWith(".") && !/\.[cm]?[jt]sx?$/.test(specifier) ? `${specifier}.ts` : specifier, context)
 } })
-const { ViewerContextController, viewerPlatform, pickContextTarget } = await import("../src/features/cases/lib/viewer-context-controller.ts")
+const { ViewerContextController, viewerPlatform } = await import("../src/features/cases/lib/viewer-context-controller.ts")
 const { createViewerCamera, reduceViewerCamera, getViewerCameraProjection } = await import("../src/features/cases/lib/viewer-camera.ts")
 function setup(target = {}, platform = "desktop") {
   let now = 0, serial = 0, key = "image-a"
@@ -100,16 +100,6 @@ test("platform detection centralizes Android and iOS/iPadOS without replacing Ha
   assert.equal(viewerPlatform({ userAgent: "Mozilla iPhone", platform: "iPhone", maxTouchPoints: 5 }), "ios")
   assert.equal(viewerPlatform({ userAgent: "Mozilla Mac", platform: "MacIntel", maxTouchPoints: 5 }), "ios")
   assert.equal(viewerPlatform({ userAgent: "Mozilla Windows", platform: "Win32", maxTouchPoints: 10 }), "desktop")
-})
-
-test("context picking uses 5/15 CSS pixels independently of zoom and excludes hidden geometry", () => {
-  for (const scale of [0.1, 1, 4]) {
-    const shape = { id: "line", kind: "line", start: { x: 100, y: 100 }, end: { x: 500, y: 100 } }
-    const at = { x: 300, y: 100 + 10 / scale }
-    assert.equal(pickContextTarget(at, [shape], scale, 5, null), null)
-    assert.equal(pickContextTarget(at, [shape], scale, 15, null)?.id, "line")
-    assert.equal(pickContextTarget(at, [{ ...shape, visible: false }], scale, 15, null), null)
-  }
 })
 
 test("Paper navigation resolves a rendered label child to its saved parent and ignores a hidden layer", async () => {

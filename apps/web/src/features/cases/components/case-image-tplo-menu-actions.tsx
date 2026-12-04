@@ -13,7 +13,7 @@ function CaseImageTploDeleteButton({ id, enabled, onRequest }: { id: string; ena
 
 function CaseImageTploNewAction({ enabled, onCreate }: { enabled: boolean; onCreate: () => void }) {
   const t = useTranslations("cases.workspace.tplo.entry"), { boundary, ref } = useViewerBoundary()
-  return <div className="border-t border-white/10 p-3" ref={ref}><ViewerMeasurementAction boundary={boundary} label={t("new")}
+  return <div className="border-t border-white/10 p-1" ref={ref}><ViewerMeasurementAction boundary={boundary} label={t("new")}
     disabled={!enabled} onClick={onCreate} icon={<Plus aria-hidden="true" />} /></div>
 }
 

@@ -23,7 +23,8 @@ function viewerKeyboardDelta(camera: ViewerCamera | null, key: string): CameraPo
 
 function viewerKeyboardCameraCommand(camera: ViewerCamera, key: string): ViewerCameraCommand | null {
   const delta = viewerArrowDelta(key), step = viewerRotationStep(key)
-  return delta ? { type: "pan", delta: { x: -delta.x, y: -delta.y } }
+  // Camera pan is already expressed as image displacement in screen pixels.
+  return delta ? { type: "pan", delta }
     : step !== null ? { type: "rotate", degrees: Math.round(camera.rotation + step) } : null
 }
 

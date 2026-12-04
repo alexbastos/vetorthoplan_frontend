@@ -37,9 +37,10 @@ pendências no [plano de navegação, seção 6.2](./viewer-navigation-gestures-
 
 ## Ambiente e contratos
 
-A origem configurável da API clínica é
-`https://bwtp7pm5pc.execute-api.us-east-1.amazonaws.com`; o Swagger usa
-`/openapi.json`. Os tipos do projeto são gerados dos contratos locais em
+Desde 03/12/2026, a API clínica de homologação e base dos testes é
+`https://90u8x9culb.execute-api.us-east-2.amazonaws.com`; o Swagger usa
+`/openapi.json`. A autenticação não é servida nessa origem e continua em
+`https://bwtp7pm5pc.execute-api.us-east-1.amazonaws.com`. Os tipos do projeto são gerados dos contratos locais em
 [openapi](./README.md#contratos-e-evidências-que-devem-permanecer).
 Não atualizar o contrato somente pelo número de versão: a publicação mudou
 campos mantendo `0.9.0`. Conferir conteúdo, hashes e validadores de runtime.

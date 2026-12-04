@@ -5,6 +5,7 @@ import { SaveTploSchema, tploCommandMatchesDocument, type SaveTploInput } from "
 import type { ImagePlan } from "../schemas/image-plan.schema"
 import type { PlanIdentity } from "./calibration-save-state"
 import { parseTploParameterFields, type TploParameterFields } from "./tplo-parameters"
+import { workspacePlan } from "./workspace-plan-draft"
 
 type GeometryCommand = Extract<SaveTploInput, { kind: "tplo-create" | "tplo-update" }>
 type FragmentDraft = { points: GeometryCommand["center"][]; label?: string | null }
@@ -48,7 +49,7 @@ function hasTploDraft(client: QueryClient, caseId: string, imageId?: string): bo
   return client.getQueryCache().findAll({ queryKey: ["cases", "image-tplo-draft", caseId] }).some(query => {
     if (imageId && query.queryKey[3] !== imageId) return false
     const draft = query.state.data as TploDraft | null | undefined
-    return Boolean(draft && tploDraftHasChanges(draft, client.getQueryData<ImagePlan>(keys.imagePlan(caseId, String(query.queryKey[3])))))
+    return Boolean(draft && tploDraftHasChanges(draft, workspacePlan(client, caseId, String(query.queryKey[3]))))
   })
 }
 

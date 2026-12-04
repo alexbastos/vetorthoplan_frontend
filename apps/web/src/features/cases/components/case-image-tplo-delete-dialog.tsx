@@ -7,16 +7,15 @@ import { ViewerMeasurementDeleteDialog } from "./viewer-measurement-delete-dialo
 function CaseImageTploDeleteDialog({ deletion }: { deletion: TploDeletionState }) {
   const t = useTranslations("cases.workspace.tplo")
   if (!deletion.request) return null
-  const { phase, pending, checkOnly, conflict, staleEditor, readError } = deletion
-  const discard = conflict || deletion.committed && phase === "error"
-  const action = pending ? phase === "checking" ? "recovery.checking" : "deletion.pending"
-    : checkOnly ? "recovery.check" : readError ? "read.retry" : discard ? "geometry.loadSaved" : "deletion.confirm"
-  const status = checkOnly ? "deletion.uncertain" : staleEditor ? "deletion.stale" : readError ? "readErrorDescription"
-    : conflict ? "recovery.conflict" : phase === "error" ? "deletion.error" : null
+  const { pending, conflict, staleEditor, readError } = deletion
+  const discard = conflict
+  const action = pending ? "deletion.pending" : readError ? "read.retry" : discard ? "geometry.loadSaved" : "deletion.confirm"
+  const status = staleEditor ? "deletion.stale" : readError ? "readErrorDescription"
+    : conflict ? "recovery.conflict" : null
   return <ViewerMeasurementDeleteDialog kind="tplo" title={t("deletion.title")} description={t("deletion.description")}
     warning={deletion.dirty ? t("deletion.dirty") : undefined} status={!pending && status ? t(status) : undefined}
     pending={pending} canCancel={deletion.canCancel} canConfirm={deletion.canConfirm} confirmLabel={t(action)}
-    neutralConfirm={checkOnly || discard || readError} onCancel={deletion.cancel} onConfirm={() => void deletion.confirm()} />
+    neutralConfirm={discard || readError} onCancel={deletion.cancel} onConfirm={() => void deletion.confirm()} />
 }
 
 export { CaseImageTploDeleteDialog }

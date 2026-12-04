@@ -1,28 +1,26 @@
 "use client"
 
-import { onlineManager, type QueryClient } from "@tanstack/react-query"
+import type { QueryClient } from "@tanstack/react-query"
 
 import { casesQueryKeys as keys } from "../hooks/cases-query-keys"
 import { DEFAULT_IMAGE_DISPLAY, type ImageDisplaySettings } from "../hooks/use-image-display-settings"
 import type { ImagePlan } from "../schemas/image-plan.schema"
 import { ViewerStateSchema, viewerStateMatches, type ViewerState } from "../schemas/image-plan-viewer-state.schema"
-import { isViewerStateCommand, planCommandMatches } from "../schemas/image-plan-command.schema"
+import { planCommandMatches } from "../schemas/image-plan-command.schema"
 import { isPlanImageDeleted, imagePlanSaveCommand, type PlanIdentity, type ImagePlanSaveState } from "./calibration-save-state"
-import { hasOtherImagePlanDraft } from "./image-plan-draft"
 import { isImageDeletionBlocking } from "./image-deletion"
-import { requestPlanEditSave, checkImagePlanSave, discardPlanEditSave, isImagePlanSaveInFlight, subscribeImagePlanSave } from "./image-plan-saving"
+import { workspacePlanSaving, type WorkspacePlanSaving } from "./workspace-plan-saving"
 import { getViewerCameraProjection, type ViewerCamera } from "./viewer-camera"
 import { workspaceHistory } from "./workspace-history"
 
 type VisualCamera = ViewerState["camera"]
 type CameraAdapter = { read: () => ViewerCamera | null; apply: (camera: VisualCamera) => boolean; settle: () => void; isInteracting?: () => boolean }
 type VisualState = Readonly<{
-  ready: boolean; dirty: boolean; saving: boolean; waiting: boolean; incompatible: boolean
-  phase: "idle" | "saving" | "saved" | "error" | "conflict" | "uncertain" | "checking"
-  canSave: boolean; canCheck: boolean; canRetry: boolean; canDiscard: boolean
+  ready: boolean; dirty: boolean; incompatible: boolean
+  phase: "idle" | "error" | "conflict"
+  canRetry: boolean; canDiscard: boolean
 }>
-const initialState: VisualState = { ready: false, dirty: false, saving: false, waiting: false, incompatible: false,
-  phase: "idle", canSave: false, canCheck: false, canRetry: false, canDiscard: false }
+const initialState: VisualState = { ready: false, dirty: false, incompatible: false, phase: "idle", canRetry: false, canDiscard: false }
 const registries = new WeakMap<QueryClient, Map<string, WorkspaceViewerState>>()
 const resolved = (phase?: string) => !phase || phase === "idle" || phase === "saved"
 
@@ -36,18 +34,20 @@ class WorkspaceViewerState {
   private cameraHydrated = false
   private hydrating = false
   private displayHeld = false
-  private resetHeld = false
   private incompatible = false
   private localConflict = false
   private latest: ViewerState | null = null
   private confirmed: ViewerState | null = null
   private dirty = false
-  private requested = false
-  private running: Promise<boolean> | null = null
+  private refused: ViewerState | null = null
+  /** Stays on until a view is accepted, so each new pose is not reported as another failure. */
+  private refusing = false
+  private saving: WorkspacePlanSaving
   private generation = 0
   private revision: number | null = null
   private camera: CameraAdapter | null = null
   private queued = false
+  private clinicalCreations = new Set<object>()
   private unsubscribe: () => void
 
   constructor(private client: QueryClient, readonly identity: PlanIdentity, readonly matrix: string,
@@ -58,9 +58,9 @@ class WorkspaceViewerState {
       if (event.type === "removed" && key[1] === "image-plan") { this.dispose(); return }
       this.schedule()
     })
-    const writer = subscribeImagePlanSave(client, identity, () => this.schedule())
-    const online = onlineManager.subscribe(() => this.schedule())
-    this.unsubscribe = () => { cache(); writer(); online() }
+    this.saving = workspacePlanSaving(client, identity, matrix)
+    const detach = this.saving.attachView({ pending: () => this.pending(), refuse: value => { this.refused = value; this.refusing = value !== null; this.publish() } })
+    this.unsubscribe = () => { cache(); detach() }
   }
 
   subscribe = (notify: () => void) => { this.listeners.add(notify); return () => { this.listeners.delete(notify) } }
@@ -93,7 +93,7 @@ class WorkspaceViewerState {
     return !camera || camera.width_px === this.dimensions.widthPx && camera.height_px === this.dimensions.heightPx
   }
   private hydrate() {
-    if (this.hydrated || this.hydrating || this.resetHeld || this.unavailable()) return
+    if (this.hydrated || this.hydrating || this.unavailable()) return
     const saved = this.plan()!.document.viewer_state ?? null
     const parsed = ViewerStateSchema.nullable().safeParse(saved)
     if (!parsed.success || !this.validMatrix(parsed.data?.camera ?? null)) { this.incompatible = true; return }
@@ -108,7 +108,7 @@ class WorkspaceViewerState {
     } finally { this.hydrating = false }
   }
   private restoreCamera() {
-    if (!this.active || !this.hydrated || this.cameraHydrated || this.hydrating || this.resetHeld || !this.camera) return
+    if (!this.active || !this.hydrated || this.cameraHydrated || this.hydrating || !this.camera) return
     const before = this.camera.read()
     if (!before || !getViewerCameraProjection(before)) return
     this.hydrating = true
@@ -128,16 +128,17 @@ class WorkspaceViewerState {
     this.hydrate()
     this.restoreCamera()
     const plan = this.plan(), receipt = this.receipt(), command = imagePlanSaveCommand(receipt)
-    if (this.hydrated && plan && !this.running && !this.resetHeld && plan.revision !== this.revision) {
+    if (this.hydrated && plan && plan.revision !== this.revision) {
       const own = command && plan.revision === command.baseRevision + 1 && ["saving", "checking", "saved"].includes(receipt!.phase)
         && planCommandMatches(plan, command)
       if (this.dirty && !own || !viewerStateMatches(plan.document.viewer_state, this.confirmed) && !own) this.localConflict = true
       else {
         this.revision = plan.revision; this.confirmed = plan.document.viewer_state ?? null
+        if (own && "viewerState" in command && command.viewerState) this.refusing = false
         if (this.dirty) this.dirty = !viewerStateMatches(this.latest, this.confirmed)
       }
     }
-    if (this.hydrated && !this.displayHeld && !this.hydrating && !this.resetHeld) this.captureDisplay()
+    if (this.hydrated && !this.displayHeld && !this.hydrating) this.captureDisplay()
     this.publish()
   }
   private schedule() {
@@ -146,30 +147,27 @@ class WorkspaceViewerState {
     queueMicrotask(() => {
       this.queued = false
       this.observe()
-      if (this.requested && !this.running && this.canDrain()) void this.flush()
     })
   }
   private publish() {
-    const receipt = this.receipt(), own = isViewerStateCommand(receipt?.edit), phase = this.localConflict ? "conflict" : own ? receipt!.phase : "idle"
-    const pending = Boolean(this.running) || own && ["saving", "checking"].includes(phase)
-    const ready = this.hydrated && (!this.latest?.camera || this.cameraHydrated) && !this.incompatible && !this.resetHeld && !this.disposed
-    const next: VisualState = { ready, dirty: this.dirty, saving: pending, waiting: this.requested && !pending,
-      incompatible: this.incompatible, phase,
-      canSave: ready && this.active && this.enabled && this.dirty && !pending && resolved(phase),
-      canCheck: own && !pending && !this.unavailable(true) && phase === "uncertain",
-      canRetry: own && !pending && this.enabled && !this.unavailable(true) && phase === "error",
-      canDiscard: this.localConflict || this.dirty && !this.enabled && !pending || own && !pending && ["error", "conflict"].includes(phase) }
+    const refused = this.refused !== null && this.dirty && viewerStateMatches(this.refused, this.latest)
+    const next: VisualState = { dirty: this.dirty, incompatible: this.incompatible,
+      ready: this.hydrated && (!this.latest?.camera || this.cameraHydrated) && !this.incompatible && !this.disposed,
+      phase: this.localConflict ? "conflict" : refused || this.refusing ? "error" : "idle",
+      canRetry: refused && this.enabled, canDiscard: this.localConflict || refused || this.dirty && !this.enabled }
     if (JSON.stringify(next) === JSON.stringify(this.state)) return
     this.state = Object.freeze(next); this.listeners.forEach(listener => listener())
   }
-  private canDrain() {
-    const receipt = this.receipt()
-    return this.active && this.enabled && this.hydrated && !this.resetHeld && !this.incompatible && !this.localConflict
-      && !this.displayHeld && !this.unavailable() && onlineManager.isOnline()
-      && !this.camera?.isInteracting?.()
-      && this.plan()?.revision === this.revision
-      && resolved(receipt?.phase) && !isImagePlanSaveInFlight(this.client, this.identity)
-      && !hasOtherImagePlanDraft(this.client, this.identity.caseId, this.identity.imageId, "viewer")
+  /** View to include in the next write. Never holds a write back: what is not ready waits for another one. */
+  private pending(): ViewerState | null {
+    if (this.displayHeld || this.camera?.isInteracting?.()) return null
+    this.camera?.settle(); this.captureDisplay(); this.observe()
+    const { caseId, imageId } = this.identity
+    // Quality is still written over an exact revision of the confirmed plan.
+    const direct = this.client.getQueryData(keys.imageQualityDraft(caseId, imageId))
+    if (!this.dirty || !this.latest || !this.enabled || !this.hydrated || this.incompatible || this.localConflict
+      || this.unavailable() || direct || this.clinicalCreations.size || viewerStateMatches(this.refused, this.latest)) return null
+    return structuredClone(this.latest)
   }
 
   activate(enabled: boolean) {
@@ -177,8 +175,21 @@ class WorkspaceViewerState {
     this.active = true; this.enabled = enabled
     this.observe()
   }
+  /** A local creation can outlive a clinical draft (scale/fit or FIFO handoff).
+   * Keep capturing the camera, but let that intent retain the shared writer's
+   * next revision. Release is synchronous and idempotent; draining is deferred
+   * so the caller can install the next draft before visual autosave resumes. */
+  holdClinicalCreation() {
+    if (this.disposed) return () => {}
+    const lease = {}
+    this.clinicalCreations.add(lease); this.publish()
+    return () => {
+      if (!this.clinicalCreations.delete(lease)) return
+      this.publish(); this.schedule()
+    }
+  }
   deactivate() {
-    this.active = false; this.enabled = false; this.requested = false; this.displayHeld = false
+    this.active = false; this.enabled = false; this.displayHeld = false
     if (!this.dirty && resolved(this.receipt()?.phase)) this.hydrated = false
     this.generation++; this.publish()
   }
@@ -190,9 +201,10 @@ class WorkspaceViewerState {
   setDisplayInteraction(held: boolean) {
     this.displayHeld = held
     if (!held) { this.captureDisplay(); this.schedule() }
+    this.publish()
   }
   private capture(value: ViewerState) {
-    if (!this.active || !this.enabled || !this.hydrated || this.hydrating || this.resetHeld || this.incompatible || this.disposed) return
+    if (!this.active || !this.enabled || !this.hydrated || this.hydrating || this.incompatible || this.disposed) return
     const parsed = ViewerStateSchema.safeParse(value)
     if (!parsed.success || !this.validMatrix(parsed.data.camera)) { this.incompatible = true; this.publish(); return }
     if (!viewerStateMatches(parsed.data, this.latest)) {
@@ -214,74 +226,23 @@ class WorkspaceViewerState {
     if (this.displayHeld || !this.latest) return
     this.capture({ ...this.latest, display: this.display() })
   }
-  hasUnsavedChanges() {
-    const receipt = this.receipt()
-    return this.dirty || isViewerStateCommand(receipt?.edit) && !resolved(receipt?.phase)
-  }
+  hasUnsavedChanges() { return this.dirty }
   finishInteraction() { this.displayHeld = false; this.camera?.settle(); this.captureDisplay() }
-  async flush(): Promise<boolean> {
-    if (this.running) return this.running
-    this.requested = true
-    if (this.displayHeld || this.camera?.isInteracting?.()) { this.publish(); return false }
-    this.camera?.settle(); this.captureDisplay(); this.observe()
-    if (!this.dirty) { this.requested = false; this.publish(); return !this.incompatible && !this.localConflict }
-    if (!this.canDrain() || !this.latest) { this.publish(); return false }
-    const generation = this.generation, query = this.client.getQueryCache().find({ queryKey: this.planKey(), exact: true })
-    const current = () => !this.disposed && this.active && generation === this.generation
-      && query === this.client.getQueryCache().find({ queryKey: this.planKey(), exact: true }) && !isPlanImageDeleted(this.client, this.identity)
-    const drain = async () => {
-      while (current() && this.dirty && this.latest && this.canDrain()) {
-        const command = { kind: "viewer-state-set" as const, baseRevision: this.plan()!.revision, viewerState: structuredClone(this.latest) }
-        const result = await requestPlanEditSave(this.client, this.identity, command)
-        if (!current()) return false
-        if (result.phase !== "saved") {
-          if (result.code !== "OPERATION_BLOCKED") this.requested = false
-          return false
-        }
-        this.confirmed = command.viewerState; this.revision = command.baseRevision + 1
-        this.dirty = !viewerStateMatches(this.latest, this.confirmed)
-      }
-      if (!this.dirty) this.requested = false
-      return !this.dirty
-    }
-    this.running = Promise.resolve().then(drain).finally(() => { this.running = null; this.publish(); this.schedule() })
+  /** Ask again for a view the service refused. */
+  retry() {
+    this.refused = null
     this.publish()
-    return this.running
-  }
-  async recover(checking: boolean) {
-    const command = this.receipt()?.edit
-    if (!isViewerStateCommand(command) || !(checking ? this.state.canCheck : this.state.canRetry) || this.unavailable(true)) return false
-    const generation = this.generation
-    const result = await (checking ? checkImagePlanSave(this.client, this.identity, command!) : requestPlanEditSave(this.client, this.identity, command!))
-    if (this.disposed || generation !== this.generation || result.phase !== "saved") { this.publish(); return false }
-    this.confirmed = command!.viewerState; this.revision = this.plan()!.revision
-    this.dirty = !viewerStateMatches(this.latest, this.confirmed); this.publish()
-    return true
+    return this.saving.flush()
   }
   discard() {
-    const command = this.receipt()?.edit
-    if (isViewerStateCommand(command) && !resolved(this.receipt()?.phase) && !discardPlanEditSave(this.client, this.identity, command!)) return false
-    if (this.running || isImagePlanSaveInFlight(this.client, this.identity) || this.unavailable()) return false
-    this.requested = false; this.dirty = false; this.localConflict = false; this.hydrated = false; this.cameraHydrated = false
+    if (this.saving.getSnapshot().phase === "saving" || this.unavailable()) return false
+    this.refused = null; this.refusing = false; this.dirty = false; this.localConflict = false; this.hydrated = false; this.cameraHydrated = false
     this.hydrate(); this.restoreCamera(); this.publish(); return this.hydrated
-  }
-  suspendForReset() { this.resetHeld = true; this.requested = false; this.generation++; this.publish() }
-  finishReset(success: boolean) {
-    if (this.disposed) return
-    if (success) {
-      this.latest = this.confirmed = null; this.dirty = false; this.localConflict = false; this.incompatible = false
-      this.revision = this.plan()?.revision ?? null; this.hydrated = false; this.cameraHydrated = false
-    } else this.resetHeld = false
-    this.publish()
-  }
-  cameraReset() {
-    if (!this.resetHeld) return
-    this.resetHeld = false; this.hydrated = true; this.cameraHydrated = true; this.latest = { version: 1, camera: this.cameraValue(), display: this.display() }
-    this.confirmed = this.plan()?.document.viewer_state ?? null; this.revision = this.plan()?.revision ?? null; this.publish()
   }
   dispose() {
     if (this.disposed) return
-    this.disposed = true; this.generation++; this.active = false; this.enabled = false; this.requested = false
+    this.disposed = true; this.generation++; this.active = false; this.enabled = false
+    this.clinicalCreations.clear()
     this.camera = null; this.unsubscribe(); this.publish()
   }
 }

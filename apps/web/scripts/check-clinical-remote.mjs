@@ -1,7 +1,9 @@
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-const OFFICIAL_ORIGIN = "https://bwtp7pm5pc.execute-api.us-east-1.amazonaws.com"
+const OFFICIAL_ORIGIN = "https://90u8x9culb.execute-api.us-east-2.amazonaws.com"
+// The homologation gateway serves only the clinical API.
+const AUTHENTICATION_ORIGIN = "https://bwtp7pm5pc.execute-api.us-east-1.amazonaws.com"
 const TOKEN_PATH = "/authentication_api/api/v1/auth/organizations/{orgId}/token"
 const PUBLIC_PATHS = ["/health/live", "/health/ready", "/health/authentication_api", "/openapi.json", "/docs/authentication_api/json"]
 
@@ -14,7 +16,8 @@ async function checkClinicalRemote({ origin = OFFICIAL_ORIGIN, fetchImpl = fetch
   }
   const results = await Promise.all(PUBLIC_PATHS.map(async path => {
     try {
-      const response = await fetchImpl(`${target.origin}${path}`, {
+      const base = origin === OFFICIAL_ORIGIN && path.includes("authentication_api") ? AUTHENTICATION_ORIGIN : target.origin
+      const response = await fetchImpl(`${base}${path}`, {
         method: "GET", cache: "no-store", credentials: "omit", redirect: "manual", signal: AbortSignal.timeout(10_000),
         headers: { accept: "application/json" },
       })

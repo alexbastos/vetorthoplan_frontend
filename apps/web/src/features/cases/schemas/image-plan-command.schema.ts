@@ -4,7 +4,7 @@ import { circleHasValidRadius } from "../lib/circle-geometry"
 import { applyLineQuadPatch, lineQuadPatchMatches, removeLineQuadReferences } from "../lib/line-quadrants"
 import { applyHistoryRestore, historyRestoreMatches, HistoryRestoreSchema,
   type HistoryRestoreInput } from "./image-plan-history.schema"
-import { applyPlanReset, planResetMatches, PlanResetSchema } from "./image-plan-reset.schema"
+import { applyWorkspaceCommit, WorkspaceCommitSchema, workspaceCommitMatches, type WorkspaceCommitInput } from "./image-plan-commit.schema"
 
 import { PlanAngleInputSchema, PlanCircleInputSchema, PlanDocumentSchema, PlanFragmentInputSchema, PlanLineInputSchema, PlanTploInputSchema,
   TploParametersInputSchema, SaveCalibrationSchema, TploLandmarksInputSchema,
@@ -95,7 +95,7 @@ const SetTploParametersSchema = z.object({
 const SaveTploSchema = z.discriminatedUnion("kind", [CreateTploSchema, UpdateTploSchema, DeleteTploSchema, SetTploParametersSchema])
 const SavePlanEditSchema = z.discriminatedUnion("kind", [SaveRadiographicQualitySchema,
   SaveViewerStateSchema, ...SaveDistanceSchema.options, ...SaveAngleSchema.options, ...SaveCircleSchema.options, ...SaveLandmarksSchema.options,
-  ...SaveTploSchema.options, HistoryRestoreSchema, PlanResetSchema])
+  ...SaveTploSchema.options, HistoryRestoreSchema, WorkspaceCommitSchema])
 const PlanSaveCommandSchema = z.union([SaveCalibrationSchema, SavePlanEditSchema])
 // Browser transport and BFF accept the same strict command families.
 const SavePlanEditTransportSchema = SavePlanEditSchema
@@ -103,7 +103,7 @@ const MAX_PLAN_EDIT_BODY_BYTES = 2 * 1024 * 1024
 const STANDARD_PLAN_EDIT_BODY_BYTES = 64 * 1024
 
 function planEditBodyLimit(kind: unknown): number {
-  if (kind === "history-restore") return MAX_PLAN_EDIT_BODY_BYTES
+  if (kind === "history-restore" || kind === "workspace-commit") return MAX_PLAN_EDIT_BODY_BYTES
   if (kind === "distance-create" || kind === "distance-update") return STANDARD_PLAN_EDIT_BODY_BYTES
   if (kind === "tplo-create" || kind === "tplo-update") return STANDARD_PLAN_EDIT_BODY_BYTES
   if (kind === "radiographic-quality") return 12 * 1024
@@ -121,7 +121,7 @@ type SavePlanEditInput = z.infer<typeof SavePlanEditSchema>
 type SavePlanEditTransportInput = z.infer<typeof SavePlanEditTransportSchema>
 type PlanSaveCommand = z.infer<typeof PlanSaveCommandSchema>
 type PlanOperation = PlanSaveCommand
-type PlanCommandOwner = "calibration" | "radiographic-quality" | "viewer" | "distance" | "angle" | "circle" | "landmarks" | "tplo" | "history" | "reset"
+type PlanCommandOwner = "calibration" | "radiographic-quality" | "viewer" | "distance" | "angle" | "circle" | "landmarks" | "tplo" | "history" | "workspace"
 
 function isDistanceCommand(command: PlanSaveCommand | undefined): command is SaveDistanceInput {
   return Boolean(command && "kind" in command && (command.kind === "distance-create" || command.kind === "distance-update" || command.kind === "distance-delete"))
@@ -152,6 +152,10 @@ function isViewerStateCommand(command: PlanSaveCommand | undefined): command is 
   return Boolean(command && "kind" in command && command.kind === "viewer-state-set")
 }
 
+function isWorkspaceCommit(command: PlanSaveCommand | undefined): command is WorkspaceCommitInput {
+  return Boolean(command && "kind" in command && command.kind === "workspace-commit")
+}
+
 function planCommandOwner(command: PlanSaveCommand): PlanCommandOwner {
   if (!("kind" in command)) return "calibration"
   switch (command.kind) {
@@ -163,7 +167,7 @@ function planCommandOwner(command: PlanSaveCommand): PlanCommandOwner {
     case "landmarks-set": case "landmarks-clear": return "landmarks"
     case "tplo-create": case "tplo-update": case "tplo-delete": case "tplo-parameters-set": return "tplo"
     case "history-restore": return "history"
-    case "plan-reset": return "reset"
+    case "workspace-commit": return "workspace"
   }
 }
 
@@ -176,7 +180,7 @@ function planCommandMatches(plan: ImagePlan, command: PlanOperation): boolean {
   if (!parsed.success) return false
   const input = parsed.data
   if (isHistoryRestoreCommand(input)) return plan.revision > input.baseRevision && historyRestoreMatches(plan.document, input)
-  if ("kind" in input && input.kind === "plan-reset") return plan.revision > input.baseRevision && planResetMatches(plan.document)
+  if (isWorkspaceCommit(input)) return plan.revision > input.baseRevision && workspaceCommitMatches(plan.document, input)
   if (isViewerStateCommand(input)) return plan.revision > input.baseRevision
     && viewerStateMatches(plan.document.viewer_state, input.viewerState)
   if (!("kind" in input)) {
@@ -222,11 +226,8 @@ function planCommandMatches(plan: ImagePlan, command: PlanOperation): boolean {
 function applyPlanCommand(document: ImagePlan["document"], command: PlanOperation): ImagePlan["document"] {
   const input = PlanSaveCommandSchema.parse(command)
   if (!("kind" in input)) return { ...document, calibration: input.calibration }
-  if (input.kind === "plan-reset") {
-    if (document.objects.some(object => object.locked)) return invalidMutation("Locked plan objects must be unlocked before resetting")
-    return applyPlanReset(document)
-  }
   if (isHistoryRestoreCommand(input)) return applyHistoryRestore(document, input)
+  if (isWorkspaceCommit(input)) return applyWorkspaceCommit(document, input)
   if (isViewerStateCommand(input)) return { ...document, viewer_state: input.viewerState }
   if (input.kind === "radiographic-quality") return { ...document, radiographic_quality: input.quality }
   if (isTploCommand(input)) return applyTploCommand(document, input)
@@ -344,6 +345,6 @@ export { CreateDistanceSchema, UpdateDistanceSchema, DeleteDistanceSchema, SaveD
   CreateTploSchema, UpdateTploSchema, DeleteTploSchema, SetTploParametersSchema, SaveTploSchema, TploParametersPatchSchema,
   PlanSaveCommandSchema, SavePlanEditSchema, SavePlanEditTransportSchema, SaveRadiographicQualitySchema, SaveViewerStateSchema,
   MAX_PLAN_EDIT_BODY_BYTES, planEditBodyLimit, applyPlanCommand, planCommandMatches, tploCommandMatchesDocument, hasUniquePlanObjectIds,
-  isDistanceCommand, isAngleCommand, isCircleCommand, isLandmarksCommand, isTploCommand, isHistoryRestoreCommand, isViewerStateCommand, planCommandOwner }
+  isDistanceCommand, isAngleCommand, isCircleCommand, isLandmarksCommand, isTploCommand, isHistoryRestoreCommand, isViewerStateCommand, isWorkspaceCommit, planCommandOwner }
 export type { PlanSaveCommand, PlanOperation, PlanCommandOwner, SavePlanEditInput, SavePlanEditTransportInput,
-  SaveDistanceInput, SaveAngleInput, SaveCircleInput, SaveLandmarksInput, SaveTploInput, SaveRadiographicQualityInput, SaveViewerStateInput, HistoryRestoreInput }
+  SaveDistanceInput, SaveAngleInput, SaveCircleInput, SaveLandmarksInput, SaveTploInput, SaveRadiographicQualityInput, SaveViewerStateInput, HistoryRestoreInput, WorkspaceCommitInput }

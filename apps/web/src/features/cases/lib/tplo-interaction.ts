@@ -1,7 +1,7 @@
 import type { ImagePoint } from "../types/case-workspace"
 import type { ImageDimensions } from "./image-point-space"
 import type { ImageRect } from "./line-marker-interaction"
-import { tploGeometryIsValid, tploInPixels, tploRadiusPx, type TploGeometry } from "./tplo-geometry"
+import { tploGeometryIsValid, tploInPixels, tploRadiusPx, tploSaw, type TploGeometry } from "./tplo-geometry"
 
 type TploAdjustmentTarget = "center" | "edge" | "body" | "fragment" | { vertex: number }
 type TploHit = TploAdjustmentTarget | null
@@ -25,8 +25,15 @@ function containsPoint(point: ImagePoint, polygon: readonly ImagePoint[]) {
 
 function tploHit(pointer: ImagePoint, geometry: TploGeometry, rect: ImageRect, dimensions: ImageDimensions, preferred?: TploAdjustmentTarget) {
   if (![rect.left, rect.top, rect.width, rect.height, pointer.x, pointer.y].every(Number.isFinite)
-    || rect.width <= 0 || rect.height <= 0 || !tploGeometryIsValid(geometry, dimensions)
-    || pointer.x < rect.left || pointer.y < rect.top || pointer.x > rect.left + rect.width || pointer.y > rect.top + rect.height) return null
+    || rect.width <= 0 || rect.height <= 0 || !tploGeometryIsValid(geometry, dimensions)) return null
+  const saw = tploSaw(geometry)
+  if (saw) {
+    // Anywhere inside the circle selects a blade. The controls of the selected one are tested where they are drawn.
+    const scale = rect.width / dimensions.widthPx
+    const distance = Math.hypot((pointer.x - rect.left) / scale - saw.center.x, (pointer.y - rect.top) / scale - saw.center.y)
+    return distance <= tploRadiusPx(geometry) ? { target: "body" as const, distance: 0, priority: 4 } : null
+  }
+  if (pointer.x < rect.left || pointer.y < rect.top || pointer.x > rect.left + rect.width || pointer.y > rect.top + rect.height) return null
   const sx = rect.width / dimensions.widthPx, sy = rect.height / dimensions.heightPx
   const screen = (point: ImagePoint) => ({ x: rect.left + point.x * sx, y: rect.top + point.y * sy })
   // Honor explicit vertex selection within its screen-space handle. Otherwise a

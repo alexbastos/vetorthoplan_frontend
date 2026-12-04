@@ -1,0 +1,47 @@
+.viewControls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.viewSelector {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: var(--radius-token-md);
+  background: var(--muted);
+}
+
+.viewSelector button {
+  flex: 1;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius-token-sm);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+}
+
+.viewSelector button[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.viewSelector button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.viewSelector button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}

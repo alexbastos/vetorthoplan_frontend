@@ -9,7 +9,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 
 const { tploEditorPlacement, tploPlacementInPixels, tploPlacementCursor, tploPlacementFromKeyboard } = await import("../src/features/cases/lib/tplo-placement.ts")
 const { placeTploPoint, tploEditorCommand, changeTploOrigin } = await import("../src/features/cases/lib/tplo-editor.ts")
-const { tploWithDiameter, tploInPixels, tploInNormalized } = await import("../src/features/cases/lib/tplo-geometry.ts")
+const { tploWithRadius, tploInPixels, tploInNormalized } = await import("../src/features/cases/lib/tplo-geometry.ts")
 const { beginTploDrag, tploFromDrag } = await import("../src/features/cases/lib/tplo-interaction.ts")
 const { viewerEditorInPixels } = await import("../src/features/cases/lib/viewer-editor.ts")
 const { applyPlanCommand } = await import("../src/features/cases/schemas/image-plan-command.schema.ts")
@@ -102,11 +102,11 @@ test("edge cursor remains distinct and inside every original-image corner", () =
   }
 })
 
-test("physical diameter preserves pivot, direction and all original fragment points", () => {
+test("physical radius preserves pivot, direction and all original fragment points", () => {
   const fragment = [{ x: 100, y: 300 }, { x: 200, y: 400 }, { x: 50, y: 500 }]
   const origin = { center: { x: 500, y: 1000 }, edge: { x: 560, y: 1080 }, fragment, fragmentClosed: true }
   const before = structuredClone(origin)
-  const result = tploWithDiameter(origin, 40, 0.1, dimensions)
+  const result = tploWithRadius(origin, 20, 0.1, dimensions)
   assert.equal(result.status, "available")
   assert.deepEqual(result.geometry.center, origin.center)
   assert.deepEqual(result.geometry.edge, { x: 620, y: 1160 })
@@ -117,10 +117,10 @@ test("physical diameter preserves pivot, direction and all original fragment poi
 
 test("impossible sizes and invalid scale are rejected without silently shrinking the request", () => {
   const origin = { center: { x: 950, y: 1000 }, edge: { x: 1000, y: 1000 }, fragment: null }
-  assert.equal(tploWithDiameter(origin, 40, 0.1, dimensions).status, "out-of-bounds")
+  assert.equal(tploWithRadius(origin, 20, 0.1, dimensions).status, "out-of-bounds")
   for (const value of [0, -1, NaN, Infinity]) {
-    assert.equal(tploWithDiameter(origin, value, 0.1, dimensions).status, "invalid")
-    assert.equal(tploWithDiameter(origin, 5, value, dimensions).status, "invalid")
+    assert.equal(tploWithRadius(origin, value, 0.1, dimensions).status, "invalid")
+    assert.equal(tploWithRadius(origin, 5, value, dimensions).status, "invalid")
   }
   assert.deepEqual(origin.edge, { x: 1000, y: 1000 })
 })

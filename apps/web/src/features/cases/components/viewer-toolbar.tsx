@@ -5,8 +5,21 @@ import { useEffect, useRef, type ComponentProps, type ReactNode } from "react"
 
 import { cn } from "@/lib/utils"
 import type { ViewerCameraPresentation } from "../lib/viewer-camera-presentation"
+import { rotationFromDialOffset } from "../lib/viewer-camera"
+import rotationDialStyles from "./viewer-rotation-dial.module.css"
 
-const VIEWER_TOOLBAR_CLASS_NAME = "flex max-w-full items-center gap-1 rounded-[var(--radius-token-md)] bg-[var(--color-obsidian)] p-1 text-white shadow-sm"
+const VIEWER_MENU_SURFACE_CLASS_NAME = "rounded-[var(--radius-token-md)] border border-white/10 bg-[var(--color-midnight)] text-[var(--color-paper-white)] shadow-sm"
+const VIEWER_MENU_CONTROL_CLASS_NAME = "rounded-[var(--radius-token-sm)] text-[var(--color-paper-white)] outline-none transition-colors hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-[var(--case-progress-label-active)] disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.5]"
+const VIEWER_MENU_ACTIVE_CLASS_NAME = "bg-[var(--case-progress-label-active)] text-[var(--color-paper-white)] hover:bg-[var(--case-progress-label-active)]"
+const VIEWER_MENU_ITEM_CLASS_NAME = `flex min-h-8 w-full items-center gap-2 px-3 text-xs leading-4 ${VIEWER_MENU_CONTROL_CLASS_NAME}`
+const VIEWER_TOOLBAR_CLASS_NAME = `flex max-w-full items-center gap-0.5 p-0.5 ${VIEWER_MENU_SURFACE_CLASS_NAME}`
+const DIAL_ZERO_SNAP_DEGREES = 2
+
+function ViewerMenuChevron({ className }: { className?: string }) {
+  return <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" className={cn("size-4 shrink-0", className)}>
+    <path fill="currentColor" d="M13.647 10.647a.5.5 0 0 1 .707.707l-2.5 2.5a.5.5 0 0 1-.707 0l-2.5-2.5a.5.5 0 0 1 .707-.707l2.146 2.146z" />
+  </svg>
+}
 type ViewerContextControls = {
   anchor: { x: number; y: number } | null
   avoidPoints?: readonly { x: number; y: number }[]
@@ -17,7 +30,7 @@ function ViewerButton({ active, children, disabled, loading, label, className, t
   active?: boolean; label: string; loading?: boolean
 }) {
   return <button aria-label={label} aria-pressed={active} aria-busy={loading || undefined} data-loading={loading || undefined}
-    className={cn("flex size-8 shrink-0 items-center justify-center rounded-[var(--radius-token-md)] text-white outline-none transition-colors hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white/70 disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:size-4", active && "bg-white/20", className)}
+    className={cn("flex size-8 shrink-0 items-center justify-center", VIEWER_MENU_CONTROL_CLASS_NAME, active && VIEWER_MENU_ACTIVE_CLASS_NAME, className)}
     disabled={disabled || loading} title={title ?? label} type="button" {...props}>
     {loading ? <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : children}
   </button>
@@ -30,86 +43,75 @@ function ViewerEditorControls({ children }: { children: ReactNode }) {
 }
 
 function ViewerRotationDial(props: {
-  presentation: ViewerCameraPresentation; disabled: boolean; label: string; hint: string
-  valueText: (degrees: number) => string; onStart: (end: () => void) => void; onRotate: (degrees: number) => void; onEnd: () => void
+  presentation: ViewerCameraPresentation; disabled: boolean; label: string
+  onStart: (end: () => void) => void; onRotate: (degrees: number) => void; onEnd: () => void
 }) {
-  const button = useRef<HTMLButtonElement>(null), indicator = useRef<HTMLSpanElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
   const latest = useRef(props)
   latest.current = props
   useEffect(() => {
     const element = button.current!, window = element.ownerDocument.defaultView!
-    let pointer: number | null = null, key: string | null = null
+    let dragging = false, moved = false
     const end = () => {
-      if (pointer === null && key === null) return
-      const id = pointer
-      pointer = null; key = null
-      if (id !== null && element.hasPointerCapture?.(id)) element.releasePointerCapture(id)
+      if (!dragging) return
+      dragging = false; moved = false
+      window.removeEventListener("mousemove", move)
+      window.removeEventListener("mouseup", up)
       if (latest.current.presentation === props.presentation) latest.current.onEnd()
     }
-    const down = (event: PointerEvent) => {
-      if (latest.current.presentation !== props.presentation || latest.current.disabled || event.button !== 0 || event.isPrimary === false) return
+    const down = (event: MouseEvent) => {
+      if (latest.current.presentation !== props.presentation || latest.current.disabled || event.button !== 0) return
       end(); latest.current.onStart(end)
-      pointer = event.pointerId
+      dragging = true; moved = false
       element.focus({ preventScroll: true })
-      element.setPointerCapture?.(event.pointerId)
+      window.addEventListener("mousemove", move, { passive: false })
+      window.addEventListener("mouseup", up)
       event.preventDefault()
     }
-    const move = (event: PointerEvent) => {
-      if (latest.current.presentation !== props.presentation || pointer === null || event.pointerId !== pointer) return
+    const move = (event: MouseEvent) => {
+      if (latest.current.presentation !== props.presentation || !dragging) return
       const rect = element.getBoundingClientRect()
       const x = event.clientX - rect.left - rect.width / 2, y = event.clientY - rect.top - rect.height / 2
-      if (x || y) latest.current.onRotate(Math.atan2(x, -y) * 180 / Math.PI)
+      const degrees = rotationFromDialOffset(x, y)
+      if (degrees !== null) { moved = true; latest.current.onRotate(degrees) }
       event.preventDefault()
     }
-    const up = (event: PointerEvent) => { if (pointer !== null && pointer === event.pointerId) end() }
-    const keyDown = (event: KeyboardEvent) => {
-      if (latest.current.presentation !== props.presentation || latest.current.disabled || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
-      const step = ["ArrowUp", "ArrowRight"].includes(event.key) ? 1 : ["ArrowDown", "ArrowLeft"].includes(event.key) ? -1 : 0
-      if (!step || event.repeat && key !== event.key) return
-      if (key === null) latest.current.onStart(end)
-      key = event.key
-      latest.current.onRotate(Math.round((props.presentation.getSnapshot()?.rotation ?? 0) + step))
-      event.preventDefault(); event.stopPropagation()
+    const up = (event: MouseEvent) => {
+      if (event.button !== 0 || !dragging) return
+      if (moved && latest.current.presentation === props.presentation && !latest.current.disabled) {
+        const degrees = props.presentation.getSnapshot()?.rotation
+        // Deliberate UX adaptation: finish an almost-upright mouse drag at zero.
+        // Other angles, keyboard rotation and lifecycle interruptions stay exact.
+        if (degrees !== undefined && degrees !== 0 && Math.abs(degrees) <= DIAL_ZERO_SNAP_DEGREES) latest.current.onRotate(0)
+      }
+      end()
     }
-    const keyUp = (event: KeyboardEvent) => { if (event.key === key) end() }
     const visibility = () => { if (element.ownerDocument.hidden) end() }
     const unsubscribe = props.presentation.subscribe(camera => {
       const degrees = camera?.rotation ?? 0
-      element.setAttribute("aria-valuenow", String(Math.round(degrees * 100) / 100))
-      element.setAttribute("aria-valuetext", latest.current.valueText(degrees))
-      if (indicator.current) indicator.current.style.transform = `rotate(${degrees}deg)`
+      element.style.transform = `rotate(${degrees}deg)`
     })
-    element.addEventListener("pointerdown", down)
-    element.addEventListener("lostpointercapture", end)
-    element.addEventListener("keydown", keyDown)
+    element.addEventListener("mousedown", down)
     element.addEventListener("blur", end)
-    window.addEventListener("pointermove", move, { passive: false })
-    window.addEventListener("pointerup", up)
-    window.addEventListener("pointercancel", up)
-    window.addEventListener("keyup", keyUp)
     window.addEventListener("blur", end)
     element.ownerDocument.addEventListener("visibilitychange", visibility)
     return () => {
       end(); unsubscribe()
-      element.removeEventListener("pointerdown", down)
-      element.removeEventListener("lostpointercapture", end)
-      element.removeEventListener("keydown", keyDown)
+      element.removeEventListener("mousedown", down)
       element.removeEventListener("blur", end)
-      window.removeEventListener("pointermove", move)
-      window.removeEventListener("pointerup", up)
-      window.removeEventListener("pointercancel", up)
-      window.removeEventListener("keyup", keyUp)
+      window.removeEventListener("mousemove", move)
+      window.removeEventListener("mouseup", up)
       window.removeEventListener("blur", end)
       element.ownerDocument.removeEventListener("visibilitychange", visibility)
     }
   }, [props.presentation, props.disabled])
   const rotation = props.presentation.getSnapshot()?.rotation ?? 0
-  return <button ref={button} type="button" role="slider" aria-label={props.label} aria-valuemin={-180} aria-valuemax={180}
-    aria-valuenow={Math.round(rotation * 100) / 100} aria-valuetext={props.valueText(rotation)} title={props.hint} disabled={props.disabled}
-    className="relative flex size-12 shrink-0 cursor-grab touch-none items-center justify-center rounded-full bg-[var(--color-obsidian)] outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white/70 active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40">
-    <span ref={indicator} aria-hidden="true" className="pointer-events-none absolute inset-0" style={{ transform: `rotate(${rotation}deg)` }}><span className="absolute top-1 left-1/2 size-3 -translate-x-1/2 rounded-full bg-white" /></span>
+  return <button ref={button} type="button" aria-label={props.label} data-viewer-rotation-dial=""
+    disabled={props.disabled} className={rotationDialStyles.dial} style={{ transform: `rotate(${rotation}deg)` }}>
+    <div aria-hidden="true" className={rotationDialStyles.handle} />
   </button>
 }
 
-export { VIEWER_TOOLBAR_CLASS_NAME, ViewerButton, ViewerEditorControls, ViewerRotationDial }
+export { VIEWER_TOOLBAR_CLASS_NAME, VIEWER_MENU_SURFACE_CLASS_NAME, VIEWER_MENU_CONTROL_CLASS_NAME, VIEWER_MENU_ACTIVE_CLASS_NAME,
+  VIEWER_MENU_ITEM_CLASS_NAME, ViewerMenuChevron, ViewerButton, ViewerEditorControls, ViewerRotationDial }
 export type { ViewerContextControls }

@@ -7,6 +7,7 @@ type DistanceAdjustmentTarget = "body" | "start" | "end"
 type DistancePickLine = DistanceGeometry & { id: string }
 type DistancePick = { id: string; part: Exclude<LineHit, null>; distance: number }
 type DistanceArrow = { key: string; shiftKey: boolean; altKey: boolean; delta?: ImagePoint }
+type DistanceEndpointProjector = (marker: LineMarker, endpoint: "start" | "end", point: ImagePoint) => ImagePoint | null
 
 function distanceLineHasValidSize(marker: LineMarker): boolean {
   const length = Math.hypot(marker.end.x - marker.start.x, marker.end.y - marker.start.y)
@@ -29,12 +30,18 @@ function pickDistanceLine(pointer: ImagePoint, lines: readonly DistancePickLine[
   return nearest
 }
 
-function distanceMarkerFromKeyboard(marker: LineMarker, target: DistanceAdjustmentTarget, event: DistanceArrow, dimensions: ImageDimensions, mirrored: boolean): LineMarker | null {
+function distanceMarkerFromKeyboard(marker: LineMarker, target: DistanceAdjustmentTarget, event: DistanceArrow, dimensions: ImageDimensions, mirrored: boolean,
+  projectEndpoint?: DistanceEndpointProjector): LineMarker | null {
   if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return null
   const step = event.shiftKey ? 10 : 1
   const delta = event.delta ?? { x: (event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0) * (mirrored ? -1 : 1),
     y: event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0 }
   const endpoint = target === "body" && event.altKey ? "end" : target
+  if (endpoint !== "body" && projectEndpoint) {
+    const point = projectEndpoint(marker, endpoint, { x: marker[endpoint].x + delta.x, y: marker[endpoint].y + delta.y })
+    const next = point ? resizeLineMarker(marker, endpoint, point) : null
+    return next && distanceLineHasValidSize(next) ? next : null
+  }
   const next = endpoint === "body" ? moveLineMarker(marker, { x: 0, y: 0 }, delta, dimensions.widthPx, dimensions.heightPx, 0)
     : resizeLineMarker(marker, endpoint, {
       x: Math.max(0, Math.min(dimensions.widthPx, marker[endpoint].x + delta.x)),
@@ -44,4 +51,4 @@ function distanceMarkerFromKeyboard(marker: LineMarker, target: DistanceAdjustme
 }
 
 export { pickDistanceLine, distanceMarkerFromKeyboard, distanceLineHasValidSize }
-export type { DistanceAdjustmentTarget, DistancePickLine, DistanceArrow }
+export type { DistanceAdjustmentTarget, DistancePickLine, DistanceArrow, DistanceEndpointProjector }

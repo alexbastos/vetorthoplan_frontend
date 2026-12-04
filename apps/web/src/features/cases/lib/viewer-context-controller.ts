@@ -18,27 +18,6 @@ type ViewerContextOptions = {
   toggleChrome: () => void
 }
 type ViewerContextClock = { now: () => number; timeout: (callback: () => void, delay: number) => number; clear: (id: number) => void }
-type ViewerContextShape = { id: string; visible?: boolean } & (
-  { kind: "line"; start: CameraPoint; end: CameraPoint } |
-  { kind: "angle"; start: CameraPoint; vertex: CameraPoint; end: CameraPoint } |
-  { kind: "circle"; center: CameraPoint; edge: CameraPoint })
-
-function pickContextTarget(point: CameraPoint, shapes: readonly ViewerContextShape[], scale: number, tolerancePx: number, selectedId: string | null) {
-  const segment = (a: CameraPoint, b: CameraPoint) => {
-    const dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy
-    const t = length ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length)) : 0
-    return Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy) * scale
-  }
-  let best: { id: string; distance: number } | null = null
-  for (const shape of shapes) {
-    if (shape.visible === false) continue
-    const distance = shape.kind === "line" ? segment(shape.start, shape.end) : shape.kind === "angle"
-      ? Math.min(segment(shape.start, shape.vertex), segment(shape.vertex, shape.end))
-      : Math.max(0, Math.hypot(point.x - shape.center.x, point.y - shape.center.y) - Math.hypot(shape.edge.x - shape.center.x, shape.edge.y - shape.center.y)) * scale
-    if (distance <= tolerancePx && (!best || distance < best.distance || distance === best.distance && shape.id === selectedId)) best = { id: shape.id, distance }
-  }
-  return best
-}
 
 function viewerPlatform(navigator: Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints">): ViewerPlatform {
   if (/android/i.test(navigator.userAgent)) return "android"
@@ -130,5 +109,5 @@ class ViewerContextController {
   dispose() { this.cancel(); this.disposed = true }
 }
 
-export { ViewerContextController, viewerPlatform, pickContextTarget }
-export type { ViewerContextTarget, ViewerContextOptions, ViewerPlatform, ViewerContextShape }
+export { ViewerContextController, viewerPlatform }
+export type { ViewerContextTarget, ViewerContextOptions, ViewerPlatform }

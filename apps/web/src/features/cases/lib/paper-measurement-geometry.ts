@@ -4,11 +4,20 @@ import type { DistanceGeometry } from "./distance-editor"
 import { distancePairKey, type DistanceIntersection, type DistanceMeasurementGeometry,
   type DistanceQuadrants, type DistanceSegment } from "./distance-measurement-geometry"
 import { imagePointToPixels, type ImageDimensions } from "./image-point-space"
+import { projectLockedLineEndpoint } from "./paper-line-angle-lock"
+import type { ImagePoint } from "../types/case-workspace"
 
 /** Retained, non-rendered Paper paths in the viewer's scope, keyed by stable domain IDs. */
 class PaperMeasurementGeometry implements DistanceMeasurementGeometry {
   private readonly paths = new Map<string, paper.Path>()
-  constructor(private readonly scope: paper.PaperScope) {}
+  private lockGuide?: paper.Path
+  private readonly scope: paper.PaperScope
+  constructor(scope: paper.PaperScope) { this.scope = scope }
+
+  projectLineEndpoint(geometry: DistanceGeometry, endpoint: "start" | "end", point: ImagePoint, dimensions: ImageDimensions) {
+    this.lockGuide ??= new this.scope.Path.Line({ from: [0, 0], to: [1, 0], insert: false })
+    return projectLockedLineEndpoint(this.scope, this.lockGuide, { kind: "line", ...geometry }, endpoint, point, dimensions)
+  }
 
   lengthPx(geometry: DistanceGeometry, dimensions: ImageDimensions) {
     return new this.scope.Point(imagePointToPixels(geometry.start, dimensions))
@@ -77,7 +86,7 @@ class PaperMeasurementGeometry implements DistanceMeasurementGeometry {
     return result
   }
 
-  remove() { for (const path of this.paths.values()) path.remove(); this.paths.clear() }
+  remove() { this.lockGuide?.remove(); for (const path of this.paths.values()) path.remove(); this.paths.clear() }
 }
 
 export { PaperMeasurementGeometry }

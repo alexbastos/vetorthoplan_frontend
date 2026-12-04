@@ -174,9 +174,13 @@
   --radiograph-circle-stroke-width: 1.25px;
   --radiograph-mark-anatomy: #00e676;
   --radiograph-mark-measurement: #00d9ff;
+  --radiograph-mark-line-selected: #00dbfe;
+  --radiograph-mark-line-unselected: #86ff7a;
   --radiograph-mark-accent: #ff9500;
   --radiograph-mark-comparison: var(--color-amber-500);
   --radiograph-tplo-origin: var(--radiograph-mark-interest);
+  --radiograph-saw-blade: #ff1414;
+  --radiograph-saw-control: #00dbfe;
   --radiograph-tplo-cut: var(--radiograph-mark-accent);
   --radiograph-tplo-result: var(--radiograph-mark-comparison);
 

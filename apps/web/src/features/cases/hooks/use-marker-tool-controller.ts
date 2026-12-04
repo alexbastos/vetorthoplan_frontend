@@ -21,7 +21,7 @@ type Arrow = { key: string; shiftKey: boolean; altKey: boolean; repeat?: boolean
 type Options = {
   owner: string; sceneKey: string; editor: MarkerToolEditor | null; dimensions: ImageDimensions
   edgeInset: number; mirrored: boolean; blocked: boolean
-  renderer: { ready: boolean; sceneRef: RefObject<Pick<PaperMarkerScene, "hitTest" | "togglePrecision" | "pickDistance"> | null> }
+  renderer: { ready: boolean; sceneRef: RefObject<Pick<PaperMarkerScene, "hitTest" | "togglePrecision" | "pickDistance" | "projectLineEndpoint"> | null> }
   cameraInput: (pointer: Pointer) => { point: { x: number; y: number }; rect: { left: number; top: number; right: number; bottom: number; width: number; height: number } } | null
 }
 type Gesture = {
@@ -122,9 +122,18 @@ function useMarkerToolController(options: Options) {
     }
     if (editor.kind === "distance" && editor.intent === "create" && marker && !hit) return { kind: "ignored" }
     const drag = beginMarkerDrag(localMarker, markerKind, hit, start, renderer.ready)
+    if (editor.kind === "distance" && editor.lockAngle && drag.kind === "move-line") return { kind: "ignored" }
     const endpoint = (drag.kind === "resize-line" || drag.kind === "resize-circle-diameter") && drag.pointerOffset ? drag.endpoint : null
     const session = new ViewerToolGesture(pointer, {
-      update: point => markerFromDrag(drag, point, dimensions, edgeInset),
+      update: point => {
+        if (editor.kind === "distance" && editor.lockAngle && drag.kind === "resize-line") {
+          const base = localScene?.getSnapshot().marker ?? drag.marker
+          const adjusted = drag.pointerOffset ? { x: point.x - drag.pointerOffset.x, y: point.y - drag.pointerOffset.y } : point
+          const projected = base.kind === "line" && renderer.sceneRef.current?.projectLineEndpoint(base, drag.endpoint, adjusted)
+          return projected && base.kind === "line" ? { ...base, [drag.endpoint]: projected } : base
+        }
+        return markerFromDrag(drag, point, dimensions, edgeInset)
+      },
       minimumTravel: drag.kind === "create" && editor.kind === "distance" ? MIN_DISTANCE_DRAG_PX : 0,
       precision: endpoint && (hit === "start" || hit === "end") ? () => renderer.sceneRef.current?.togglePrecision(endpoint) : undefined,
       valid: candidate => candidate.kind === "circle" ? Number.isFinite(candidate.radiusPx) && candidate.radiusPx > 0
@@ -199,8 +208,11 @@ function useMarkerToolController(options: Options) {
     active.keys.add(event.key)
     const input = { key: event.key, shiftKey: event.shiftKey, altKey: event.altKey, delta }
     const next = editor?.kind === "distance" && active.marker.kind === "line"
-      ? distanceMarkerFromKeyboard(active.marker, editor.keyboardTarget ?? "body", input, dimensions, mirrored)
+      ? distanceMarkerFromKeyboard(active.marker, editor.keyboardTarget ?? "body", input, dimensions, mirrored,
+        editor.lockAngle ? (marker, endpoint, point) => renderer.sceneRef.current?.projectLineEndpoint(marker, endpoint, point) ?? null : undefined)
       : markerFromKeyboard(active.marker, input, dimensions, edgeInset, mirrored)
+    // The reference's global keyboard translation remains available. Our separate
+    // endpoint shortcuts use the same projection as dragging, keeping their intent precise.
     if (next) {
       if (localScene && !keyboard.current) localScene.begin()
       keyboard.current = { ...active, marker: next }

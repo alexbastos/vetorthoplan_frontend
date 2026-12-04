@@ -2,7 +2,7 @@ import type { ImagePlan } from "../schemas/image-plan.schema"
 
 type DistanceLine = Extract<ImagePlan["document"]["objects"][number], { type: "LINE" }>
 type DistanceResult =
-  | { status: "available"; lengthMm: number }
+  | { status: "available"; lengthMm: number; preview?: true }
   | { status: "unavailable"; reason: "missing" | "calibration" | "dimensions" | "outdated" | "invalid" | "unverified" }
 type SavedDistance = { line: DistanceLine; result: DistanceResult }
 

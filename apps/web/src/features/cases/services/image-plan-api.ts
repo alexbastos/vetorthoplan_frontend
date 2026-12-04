@@ -26,6 +26,11 @@ class ImagePlanError extends Error {
   }
 }
 
+/** The service could not answer now. The same request may work on the next attempt. */
+function isTemporaryPlanError(code: string | undefined): boolean {
+  return code === "SERVICE_UNAVAILABLE" || code === "SESSION_UNAVAILABLE" || code === "NETWORK_ERROR"
+}
+
 async function requestPlan(caseId: string, imageId: string, input: PlanOperation | undefined, options: Options): Promise<ImagePlan> {
   if (!uuid.safeParse(caseId).success || !uuid.safeParse(imageId).success) throw new ImagePlanError("VALIDATION_ERROR")
   const writing = input !== undefined
@@ -74,4 +79,4 @@ function saveImagePlanEdit(caseId: string, imageId: string, value: SavePlanEditT
   return requestPlan(caseId, imageId, input.data, options)
 }
 
-export { fetchImagePlan, saveImageCalibration, saveImagePlanEdit, ImagePlanError }
+export { fetchImagePlan, isTemporaryPlanError, saveImageCalibration, saveImagePlanEdit, ImagePlanError }

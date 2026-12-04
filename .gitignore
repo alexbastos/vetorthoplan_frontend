@@ -16,3 +16,6 @@ coverage
 /tmp/
 /apps/web/public/imgs-pdf/
 /apps/web/public/brand/logo-curta.png
+
+# Local execution reports; contract fixtures remain versioned
+/docs/testing/distance-creation-final-evidence-*.json

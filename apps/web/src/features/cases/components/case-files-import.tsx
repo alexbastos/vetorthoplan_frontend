@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { FileUploadCard, type FileUploadCardLabels, type UploadCardFile } from "@/components/ui/file-upload-card"
+import { toast } from "@/lib/notifications"
 
 import { useCaseFileUploadQueue } from "../hooks/use-case-file-upload-queue"
 import { useCaseIngestions, type CaseIngestionMonitor } from "../hooks/use-case-ingestions"
@@ -50,6 +51,7 @@ function CaseFilesImportForm({ caseTitle, onBusyChange, onConfirmed, onClose, mo
   const tDelete = useTranslations("cases.imageDeletion")
   const [deleteTarget, setDeleteTarget] = useState<CaseImage | null>(null)
   const sectionRef = useRef<HTMLElement>(null)
+  const notifiedErrors = useRef(new Map<string, string>())
   const completions = queue.items.filter((item) => item.completed).map((item) => item.completed!)
   const { imagesQuery } = ingestion
   const confirmed = completions.length > 0 || queue.items.some(item => item.phase === "stored")
@@ -92,6 +94,18 @@ function CaseFilesImportForm({ caseTitle, onBusyChange, onConfirmed, onClose, mo
     } })
   }
 
+  useEffect(() => {
+    const errors = new Map<string, string>()
+    for (const { id, status } of files) {
+      if (!status.detail) continue
+      const message = JSON.stringify([status.label, status.detail])
+      errors.set(id, message)
+      if (notifiedErrors.current.get(id) === message) continue
+      toast.error(t("uploadFailed"), { id: `upload-error-${id}`, description: status.detail, duration: 6_000 })
+    }
+    notifiedErrors.current = errors
+  }, [files, t])
+
   useEffect(() => { onBusyChange?.(queue.busy) }, [onBusyChange, queue.busy])
   useEffect(() => { if (confirmed) onConfirmed?.() }, [confirmed, onConfirmed])
   return (
@@ -124,9 +138,6 @@ function CaseFilesImportForm({ caseTitle, onBusyChange, onConfirmed, onClose, mo
         setDeleteTarget(null)
         requestAnimationFrame(() => sectionRef.current?.focus())
       }} /> : null}
-      {queue.items.some((item) => item.error === "CASE_NOT_FOUND") ? (
-        <p className="mt-3 text-sm text-destructive" role="alert">{t("sessionErrors.CASE_NOT_FOUND")}</p>
-      ) : null}
       {ingestion.hasReadError || ingestion.hasFailedJob || ingestion.hasMissingJob || ingestion.hasUnscheduledJob ? (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-token-md)] border border-border bg-card px-4 py-3 text-sm" role="status">
           <p className="text-content-secondary">{t(ingestion.hasMissingJob ? "jobMissing" : ingestion.hasUnscheduledJob ? "jobNotScheduled"

@@ -1,7 +1,7 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query"
 
 import { casesQueryKeys as keys } from "../hooks/cases-query-keys"
-import { fetchImagePlan, ImagePlanError } from "../services/image-plan-api"
+import { fetchImagePlan, ImagePlanError, isTemporaryPlanError } from "../services/image-plan-api"
 import { isCalibrationSaveLocked, isPlanImageDeleted, type PlanIdentity } from "./calibration-save-state"
 
 function imagePlanQueryOptions(client: QueryClient, identity: PlanIdentity, options: { fetchImpl?: typeof fetch; enabled?: boolean } = {}) {
@@ -15,7 +15,9 @@ function imagePlanQueryOptions(client: QueryClient, identity: PlanIdentity, opti
     },
     enabled: () => options.enabled !== false && Boolean(identity.caseId && identity.imageId)
       && !isPlanImageDeleted(client, identity) && !isCalibrationSaveLocked(client, identity.caseId, identity.imageId),
-    retry: false, refetchOnWindowFocus: false, staleTime: 0, gcTime: Infinity,
+    // Three more attempts, as in the reference, before the radiograph is closed.
+    retry: (attempts, error) => attempts < 3 && error instanceof ImagePlanError && isTemporaryPlanError(error.code),
+    refetchOnWindowFocus: false, staleTime: 0, gcTime: Infinity,
   })
 }
 

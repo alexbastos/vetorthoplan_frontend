@@ -467,7 +467,7 @@
     "loading": "Carregando quadro do caso...",
     "draft": "Rascunho",
     "progress": { "label": "Etapas do planejamento", "details": "01 Dados", "files": "02 Arquivos", "calibrate": "03 Calibrar" },
-    "panel": { "region": "Painel do quadro", "navigation": "Áreas do quadro", "tools": "Ferramentas", "image": "Imagem", "navigationGroup": "Navegação", "moveImage": "Mover imagem", "calibrationGroup": "Calibração", "openCalibration": "Calibrar imagem", "scaleReady": "Escala validada nesta imagem.", "scaleChanged": "Há ajustes de calibração não validados.", "invertColors": "Cores invertidas" },
+    "panel": { "menu": "Menu", "region": "Painel do quadro", "navigation": "Áreas do quadro", "tools": "Ferramentas", "image": "Imagem", "navigationGroup": "Navegação", "moveImage": "Mover imagem", "calibrationGroup": "Calibração", "openCalibration": "Calibrar imagem", "scaleReady": "Escala validada nesta imagem.", "scaleChanged": "Há ajustes de calibração não validados.", "invertColors": "Cores invertidas" },
     "missing": { "title": "Caso não encontrado", "description": "Este caso não está disponível nesta sessão. Volte à lista para localizar outro caso." },
     "error": { "title": "Não foi possível abrir o quadro", "description": "O planejamento não está disponível agora. Tente novamente em instantes." },
     "images": {
@@ -563,7 +563,8 @@
     "imagesUnavailable": { "title": "Radiografias indisponíveis", "description": "Você pode consultar os dados do caso. A visualização das radiografias ficará disponível em breve." },
     "upload": { "add": "Adicionar arquivos", "invalid": "Selecione DICOM, JPEG, PNG, PDF ou MP4 de até 50 MB por arquivo.", "success": "Arquivos adicionados ao caso", "unavailable": "O envio estará disponível após a integração com o servidor.", "error": "Não foi possível adicionar os arquivos." },
     "imageState": { "processingTitle": "Preparando radiografia", "processingDescription": "A imagem está sendo processada. A calibração ficará disponível quando a visualização estiver pronta.", "unavailableTitle": "Não foi possível visualizar esta radiografia", "dicomDescription": "O visualizador DICOM ainda não está disponível nesta versão. O arquivo original permanece associado ao caso.", "invalidDescription": "Este arquivo não pôde ser decodificado como imagem. Confira o arquivo e tente enviar novamente." },
-    "viewer": {"history": {"undo": "Desfazer", "redo": "Refazer", "unavailable": "Histórico indisponível neste momento.", "pending": "Aguarde a operação em andamento.", "uncertain": "Confira a gravação antes de continuar o histórico.", "error": "Não foi possível concluir o histórico. Seus ajustes foram preservados.", "conflict": "O plano mudou. Confira a gravação antes de continuar.", "check": "Conferir gravação", "retry": "Tentar novamente", "discard": "Encerrar recuperação"}, "keyboardHint": "Referência de calibração. Setas movem 5 pixels de tela; Alt e setas ajustam o tamanho. Solte as setas para concluir; Escape cancela.", "region": "Visualizador da radiografia", "tools": "Ferramentas de visualização", "navigationHint": "Arraste o fundo para navegar. Mover imagem ativa a navegação também sobre uma marcação. Com foco no quadro, + e − ajustam o zoom; sem marcação selecionada, as setas deslocam o enquadramento em 5 pixels de tela. Vírgula e ponto giram 1°; na rotação clínica TPLO ativa, ajustam o fragmento. Solte as teclas para concluir.", "rotationValue": "{degrees}°", "rotateHint": "Arraste o dial para girar a imagem. Use as setas para ajustar 1°.", "rotate": "Girar imagem", "mark": "Marcar referência", "pan": "Mover imagem", "zoomOut": "Reduzir zoom", "zoomIn": "Aumentar zoom", "fit": "Ajustar à tela", "reload": "Recarregar visualizador", "reloadHint": "Reiniciar o planejamento: remover calibração e todas as marcações desta imagem.", "resetSaving": "Reiniciando o planejamento…", "resetUncertain": "Confira se o planejamento foi reiniciado antes de continuar.", "resetConflict": "O plano mudou. O reinício não foi confirmado; seus ajustes foram preservados.", "resetError": "Não foi possível reiniciar o planejamento. Seus ajustes foram preservados.", "zoomControls": "Controles de zoom", "zoomValue": "Zoom: {percent}%", "fullscreen": "Tela cheia", "exitFullscreen": "Sair da tela cheia", "imageAlt": "Radiografia {name}", "loading": "Carregando visualizador…", "unavailable": "Não foi possível abrir o visualizador", "unavailableDescription": "Seus ajustes foram preservados. Tente novamente para continuar.", "retry": "Tentar novamente", "panHint": "Ativar ou desativar a navegação sobre as marcações", "markHint": "Arraste sobre o marcador para definir a referência", "lineEditHint": "Arraste as pontas para ajustar ou a linha para mover", "circleEditHint": "Arraste as pontas para ajustar ou o círculo para mover", "interactionTools": "Ferramentas de interação", "selectAdjust": "Selecionar e ajustar", "download": "Baixar raio-X em JPG", "downloadHint": "Baixar o quadro exibido com as marcações, em JPG", "downloadError": "Não foi possível baixar a imagem. Tente novamente no botão de download.", "visualState": {"unsaved": "Visualização com alterações não salvas.", "saving": "Salvando visualização…", "waiting": "Aguardando a conclusão das edições para salvar a visualização.", "incompatible": "Estado visual incompatível. Os dados salvos serão preservados.", "conflict": "A visualização mudou no servidor. Confira antes de salvar.", "uncertain": "Não foi possível confirmar o salvamento da visualização.", "error": "Não foi possível salvar a visualização.", "save": "Salvar visualização", "check": "Conferir salvamento", "retry": "Tentar novamente", "discard": "Usar visualização salva"}},
+    "planReadError": { "title": "Não foi possível abrir a radiografia", "description": "Verifique a conexão e tente novamente.", "pending": "Suas alterações não salvas estão guardadas nesta aba e voltam ao quadro quando ela abrir." },
+    "viewer": {"planSaving": {"title": "Planejamento", "unsaved": "Alterações ainda não salvas", "error": "Não foi possível salvar as alterações. Elas continuam no quadro.", "conflict": "O plano mudou em outra sessão. Suas alterações continuam no quadro e não foram enviadas.", "uncertain": "Não foi possível confirmar o salvamento. Suas alterações continuam no quadro.", "check": "Conferir salvamento", "retry": "Tentar novamente", "discard": "Descartar alterações e usar o plano salvo"}, "recoveryMenu": "Recuperação do quadro", "history": {"undo": "Desfazer", "redo": "Refazer", "unavailable": "Histórico indisponível neste momento.", "pending": "Aguarde a operação em andamento.", "uncertain": "Confira a gravação antes de continuar o histórico.", "error": "Não foi possível concluir o histórico. Seus ajustes foram preservados.", "conflict": "O plano mudou. Confira a gravação antes de continuar.", "check": "Conferir gravação", "retry": "Tentar novamente", "discard": "Encerrar recuperação", "title": "Recuperação do histórico"}, "keyboardHint": "Referência de calibração. Setas movem 5 pixels de tela; Alt e setas ajustam o tamanho. Solte as setas para concluir; Escape cancela.", "region": "Visualizador da radiografia", "tools": "Ferramentas de visualização", "navigationHint": "Arraste o fundo para navegar. Mover imagem ativa a navegação também sobre uma marcação. Com foco no quadro, + e − ajustam o zoom; sem marcação selecionada, as setas deslocam o enquadramento em 5 pixels de tela. Vírgula e ponto giram 1°; na rotação clínica TPLO ativa, ajustam o fragmento. Solte as teclas para concluir.", "rotationValue": "{degrees}°", "rotateHint": "Arraste o dial para girar a imagem. Setas movem a imagem; vírgula e ponto giram 1°.", "rotate": "Girar imagem", "mark": "Marcar referência", "pan": "Mover imagem", "zoomOut": "Reduzir zoom", "zoomIn": "Aumentar zoom", "fit": "Ajustar à tela", "reload": "Recarregar visualizador", "reloadHint": "Recarregar o quadro com o que está salvo.", "reloadErrorTitle": "Quadro não recarregado", "reloadError": "Suas alterações ainda não foram salvas e continuam no quadro.", "zoomControls": "Controles de zoom", "zoomValue": "Zoom: {percent}%", "fullscreen": "Tela cheia", "exitFullscreen": "Sair da tela cheia", "imageAlt": "Radiografia {name}", "loading": "Carregando visualizador…", "unavailable": "Não foi possível abrir o visualizador", "unavailableDescription": "Seus ajustes foram preservados. Tente novamente para continuar.", "retry": "Tentar novamente", "panHint": "Ativar ou desativar a navegação sobre as marcações", "markHint": "Arraste sobre o marcador para definir a referência", "lineEditHint": "Arraste as pontas para ajustar ou a linha para mover", "circleEditHint": "Arraste as pontas para ajustar ou o círculo para mover", "interactionTools": "Ferramentas de interação", "selectAdjust": "Selecionar e ajustar", "download": "Baixar raio-X em JPG", "downloadHint": "Baixar o quadro exibido com as marcações, em JPG", "downloadError": "Não foi possível baixar a imagem. Tente novamente no botão de download.", "visualState": {"unsaved": "Visualização com alterações não salvas.", "saving": "Salvando visualização…", "waiting": "Aguardando a conclusão das edições para salvar a visualização.", "incompatible": "Estado visual incompatível. Os dados salvos serão preservados.", "conflict": "A visualização mudou no servidor. Confira antes de salvar.", "uncertain": "Não foi possível confirmar o salvamento da visualização.", "error": "Não foi possível salvar a visualização.", "save": "Salvar visualização", "check": "Conferir salvamento", "retry": "Tentar novamente", "discard": "Usar visualização salva", "title": "Visualização da imagem", "waitingReasons": {"editing": "Aguardando a conclusão das edições para salvar a visualização.", "offline": "Sem conexão. A visualização será salva quando a conexão voltar.", "recovery": "Conclua a recuperação da operação pendente para salvar a visualização.", "interaction": "Aguardando a operação em andamento para salvar a visualização.", "unavailable": "O salvamento da visualização está aguardando a disponibilidade do planejamento."}}, "downloadErrorTitle": "Falha no download"},
     "image": {
       "visualNavigationBlocked": "Conclua a confirmação do salvamento da visualização antes de sair.",
       "visualChanges": "Visualização",
@@ -575,7 +576,8 @@
       "calibrate": "Calibrar",
       "calibrationReadError": "Não foi possível carregar a calibração. Clique em Calibrar para tentar novamente.",
       "recalibrate": "Recalibrar",
-      "mirror": "Espelhar imagem",
+      "mirror": "Espelhar raio-x",
+      "orientation": "Orientação",
       "display": "Visualização",
       "brightness": "Brilho",
       "contrast": "Contraste",
@@ -596,16 +598,28 @@
         "end": "Fim"
       },
       "distance": {
-        "quadrants": {"choose": "Escolher quadrante do cruzamento", "group": "Quadrante do cruzamento entre as linhas {first} e {second}", "option": "Quadrante {quadrant}: {angle}"},
+        "angleLock": {
+          "title": "Bloqueio",
+          "label": "Orientação da linha",
+          "lock": "Travar orientação da linha",
+          "unlock": "Destravar orientação da linha",
+          "hint": "Mantém a direção da linha ao arrastar as pontas e bloqueia o arraste pelo corpo. O comprimento continua ajustável."
+        },
+        "quadrants": {"title": "Quadrantes", "back": "Voltar à distância", "label": "Quadrante {quadrant}", "choose": "Escolher quadrante do cruzamento", "group": "Quadrante do cruzamento entre as linhas {first} e {second}", "option": "Quadrante {quadrant}: {angle}"},
         "autosave": { "previousConfirmedTitle": "Gravação anterior confirmada", "previousConfirmed": "Os ajustes mais recentes ainda precisam ser salvos." },
         "title": "Distância",
         "move": "Mover linha",
-        "list": "Distâncias salvas",
+      "list": "Medidas salvas",
         "defaultName": "Distância {index}",
-        "new": "Nova distância",
+        "placement": {
+          "externalTitle": "A linha ultrapassa a imagem",
+          "externalDescription": "Este enquadramento coloca pontos fora da imagem, que ainda não podem ser salvos. Aproxime ou centralize a visualização e solicite outra linha. Nenhuma medida foi criada.",
+          "externalRepositionDescription": "Este enquadramento coloca pontos fora da imagem, que ainda não podem ser salvos. Aproxime ou centralize a visualização e tente posicionar novamente. A medida atual foi preservada."
+        },
+      "new": "Nova medida",
         "newTip": "Adiciona uma linha pronta para ajustar.",
         "comparison": "Ângulo entre linhas",
-        "comparisonLabel": "Ângulos",
+      "comparisonLabel": "Cruzamentos",
         "lineLabel": "Linha {index}",
         "comparisonPair": "L{first} × L{second}",
         "comparisonPairName": "Ângulo entre as linhas {first} e {second}",
@@ -626,9 +640,9 @@
           "measureModes": { "length": "Comprimento", "radius": "Raio", "diameter": "Diâmetro" },
           "measureSymbols": { "length": "L", "radius": "R", "diameter": "⌀" },
           "measureModeTips": {
-            "length": "Mostra o comprimento entre as duas extremidades da linha salva.",
-            "radius": "Usa o ponto inicial como centro e a linha salva como raio do círculo.",
-            "diameter": "Usa a linha salva como diâmetro, com o centro do círculo no meio dela."
+        "length": "Mostra o comprimento entre as duas extremidades.",
+        "radius": "Usa o ponto inicial como centro e o segmento como raio do círculo.",
+        "diameter": "Usa o segmento como diâmetro, com o centro do círculo no meio dele."
           },
         "editActions": "Confirmar ou descartar ajustes da distância",
         "controlTips": {
@@ -1122,7 +1136,7 @@
           "valuesHelp": "Sobre os valores da osteotomia",
           "valuesHint": "≈ indica uma prévia local. Após salvar, os valores vêm do resultado confirmado do plano.",
           "adjustHelp": "Sobre o ajuste do corte",
-          "cutDiameter": "Diâmetro (mm)",
+          "cutRadius": "Raio (mm)",
           "placeHint": "Clique ou toque na imagem."
         },
         "entry": {
@@ -1142,7 +1156,7 @@
           "error": "A exclusão não foi confirmada. Confira o plano salvo antes de continuar."
         },
         "geometry": {
-          "values": "Medidas", "diameter": "Diâmetro", "details": "Detalhes da medida", "radius": "Raio do corte: {value}", "revision": "Revisão salva: {revision}",
+          "values": "Medidas", "details": "Detalhes da medida", "radius": "Raio", "revision": "Revisão salva: {revision}",
           "actions": "Confirmar ajustes TPLO", "save": "Salvar osteotomia", "update": "Atualizar osteotomia", "discard": "Descartar rascunho", "cancel": "Cancelar alterações", "loadSaved": "Descartar e carregar salvo",
           "saveTip": "Salva somente a geometria desta osteotomia. Sem contorno, a simulação ficará pendente.", "cancelTip": "Descarta estes ajustes e restaura a geometria salva, quando houver.",
           "partial": "Conclua ou cancele o contorno em edição antes de salvar. Os pontos parciais serão preservados no rascunho.",
@@ -1152,7 +1166,7 @@
           "title": "Parâmetros do plano", "global": "Estes parâmetros pertencem à imagem, independentemente da osteotomia selecionada.",
           "laterality": "Lado clínico", "projection": "Projeção", "chooseSide": "Selecione o lado",
           "options": { "LEFT": "Esquerdo", "RIGHT": "Direito", "UNKNOWN": "Não informada", "MEDIOLATERAL": "Mediolateral", "CRANIOCAUDAL": "Craniocaudal" },
-          "blade_diameter_mm": "Lâmina da tabela (mm)", "blade_diameter_mmHelp": "Sobre a lâmina da tabela", "blade_diameter_mmTip": "Valor único do plano, maior que 0 e até 100 mm. Não altera o diâmetro dos cortes. Apagar limpa o valor salvo.",
+          "blade_diameter_mm": "Lâmina da tabela (mm)", "blade_diameter_mmHelp": "Sobre a lâmina da tabela", "blade_diameter_mmTip": "Valor único do plano, maior que 0 e até 100 mm. Não altera o tamanho dos cortes. Apagar limpa o valor salvo.",
           "current_slope_degrees": "Inclinação atual (°)", "current_slope_degreesHelp": "Sobre a inclinação atual", "current_slope_degreesTip": "Entrada opcional de 0° a 90°. A consulta usa o TPA oficial dos pontos anatômicos, sem substituir este campo automaticamente.",
           "target_slope_degrees": "Inclinação-alvo (°)", "target_slope_degreesHelp": "Sobre a inclinação-alvo", "target_slope_degreesTip": "Entrada opcional de 0° a 90°. Em branco permite ao backend usar o alvo da tabela, quando disponível. Não define a rotação da osteotomia.",
           "invalid": "Selecione o lado e revise os valores: inclinações de 0° a 90° e lâmina maior que 0, até 100 mm. Campos numéricos são opcionais.",
@@ -1171,7 +1185,15 @@
           "unavailable": { "missing": "Correção ainda não disponível no plano salvo.", "unverified": "Resultado salvo não conferido.", "outdated": "Resultado incompatível com as entradas salvas.", "invalid": "Resultado salvo incompleto ou inválido." },
           "states": { "CALCULATED": "Correção calculada pelo backend.", "LANDMARKS_REQUIRED": "Referências anatômicas necessárias.", "BLADE_DIAMETER_REQUIRED": "Lâmina da tabela necessária.", "ROTATION_TABLE_NOT_CONFIGURED": "Tabela de rotação não configurada.", "EXACT_TABLE_MATCH_REQUIRED": "Correspondência exata na tabela necessária.", "TARGET_SLOPE_MISMATCH": "Inclinação-alvo diferente da tabela.", "TARGET_SLOPE_REQUIRED": "Inclinação-alvo necessária." }
         },
-        "title": "Simulação TPLO",
+        "title": "Lâmina",
+        "saw": {
+          "new": "Nova lâmina",
+          "radius": "Raio da lâmina",
+          "cut": "Iniciar corte",
+          "cutTip": "Abre o desenho do contorno do fragmento.",
+          "outside": "Este tamanho não cabe na imagem. Mova a lâmina e tente novamente.",
+          "keyboardHint": "Arraste o centro para mover, a alça para girar e as pontas para abrir o arco. As setas movem a lâmina em 5 pixels de tela. Solte as setas para concluir; Esc cancela."
+        },
         "simulation": {
           "rotation": "Rotação",
           "rotationInput": "Rotação do fragmento (°)",
@@ -1234,10 +1256,10 @@
           "adjust": "Ajustar",
           "centerTip": "Move o centro e a borda juntos, mantendo o tamanho do corte. O fragmento permanece na origem.",
           "edgeTip": "Ajusta o raio do corte, mantendo o centro escolhido.",
-          "diameter": "Diâmetro do corte (mm)",
-          "diameterHelp": "Ajuda do diâmetro do corte",
-          "diameterTip": "Define o tamanho do corte, mantendo o centro e a direção da borda. Não é uma recomendação de lâmina.",
-          "applyDiameter": "Aplicar diâmetro ao corte",
+          "radius": "Raio do corte (mm)",
+          "radiusHelp": "Ajuda do raio do corte",
+          "radiusTip": "Define o tamanho do corte, mantendo o centro e a direção da borda. Não é uma recomendação de lâmina.",
+          "applyRadius": "Aplicar raio ao corte",
           "fragmentMissing": "Corte definido. A simulação ainda precisa do fragmento.",
           "cancel": "Descartar ajustes",
           "cancelTip": "Descarta este rascunho e preserva a osteotomia salva."
@@ -1276,8 +1298,8 @@
           "adjustHint": "Arraste o corte ou seus pontos. Setas ajustam o alvo em 5 pixels de tela. Esc cancela o gesto.",
           "keyboardHint": "Use 1 para conjunto, 2 para centro, 3 para borda e 4 para fragmento. Setas movem o alvo em 5 pixels de tela. Solte as setas para concluir; Esc cancela.",
           "pickHint": "Clique ou toque em uma osteotomia para selecioná-la.",
-          "diameterInvalid": "Informe um diâmetro válido com escala confirmada.",
-          "diameterOutside": "Este diâmetro não cabe na direção escolhida. Ajuste o centro ou a direção da borda."
+          "radiusInvalid": "Informe um raio válido com escala confirmada.",
+          "radiusOutside": "Este raio não cabe na direção escolhida. Ajuste o centro ou a direção da borda."
         },
         "finishEditingTitle": "Há ajustes TPLO pendentes",
         "finishEditingDescription": "Salve ou descarte os ajustes TPLO antes de iniciar outra ferramenta.",
@@ -1319,6 +1341,7 @@
         "navigationBlockedDescription": "Conclua ou confira a operação atual antes de sair desta imagem.",
       "planning": "Planejamento",
       "catalog": {
+        "linearMeasure": "Medida linear",
         "angle": "Ângulo",
         "circle": "Círculo",
         "additional": "Medidas adicionais",
@@ -1387,9 +1410,9 @@
       "modifiedAssessment": "Critérios ou observações alterados"
     },
     "calibration": {
-      "actions": { "save": "Salvar", "update": "Atualizar" },
+      "actions": { "save": "Confirmar", "update": "Confirmar" },
       "cancelEditing": "Cancelar",
-      "introduction": { "title": "Calibração de imagem", "description": "Posicione a linha ou o círculo sobre uma referência de tamanho conhecido na radiografia e informe sua medida real.", "recalibrationDescription": "Ajuste a referência e confira sua medida real. Ao salvar, a nova escala substituirá a atual. Revise as medidas e os resultados do planejamento que dependem dessa escala.", "confirm": "Ok" },
+      "introduction": { "title": "Calibração de imagem", "description": "Ajuste a linha ao seu marcador.", "recalibrationDescription": "Ajuste a linha ao seu marcador. Os cortes desta imagem serão perdidos.", "confirm": "Ok" },
       "step": "Etapa 03 · Imagem",
         "title": "Calibrar imagem", "backToImage": "Voltar às opções da imagem",
       "description": "Defina uma referência conhecida para converter pixels em milímetros nesta imagem.",
@@ -1402,14 +1425,14 @@
         "presetTitle": "Escala (cm)", "rulerLabel": "Tamanho do marcador em centímetros", "scaleUnset": "—", "otherSize": "Outro valor", "useRuler": "Usar régua", "chooseMarkerSize": "Selecione a escala e marque a referência na imagem.", "drawSizedLine": "Marque {size} cm da referência na imagem.", "drawSizedCircle": "Ajuste o círculo ao marcador de {size} cm de diâmetro.",
         "referenceTitle": "Tamanho real", "referenceLabel": "Outra medida", "referencePlaceholder": "Ex.: 2,5", "referenceHelp": "Informe o tamanho real da linha ou o diâmetro do círculo em milímetros.", "invalidScale": "Revise a marcação e a medida informada.",
       "scaleTitle": "Escala da imagem", "scalePreview": "Prévia calculada", "savedScale": "Escala salva", "pendingScale": "Marque e informe o tamanho para calcular", "rowScale": "Vertical: {value} mm/px", "dicomEvidence": "Este DICOM contém dados de escala que exigem revisão antes de uso clínico.",
-      "save": "Validar calibração", "update": "Atualizar calibração", "reset": "Descartar ajustes", "unsavedMarker": "Marcação alterada", "saved": "Calibração salva para esta radiografia", "savedTitle": "Calibração salva", "savedDescription": "A escala foi aplicada a esta radiografia.", "conflict": "A calibração foi alterada em outra sessão. Reabra o caso antes de salvar.", "conflictTitle": "Calibração alterada em outra sessão", "conflictDescription": "Seu ajuste foi mantido. Reabra o caso para carregar a versão atualizada antes de salvar.", "unavailable": "A gravação estará disponível após a integração com o servidor.", "unavailableTitle": "Gravação indisponível", "unavailableDescription": "A integração com o servidor ainda não permite salvar esta calibração.", "saveError": "Não foi possível salvar a calibração.", "saveErrorTitle": "Falha ao salvar calibração", "saveErrorDescription": "Seu ajuste foi mantido. Tente novamente.",
+      "save": "Validar calibração", "update": "Confirmar calibração", "reset": "Descartar ajustes", "unsavedMarker": "Marcação alterada", "saved": "Calibração salva para esta radiografia", "savedTitle": "Calibração aplicada", "savedDescription": "As medidas desta radiografia usam a nova escala.", "conflict": "A calibração foi alterada em outra sessão. Reabra o caso antes de salvar.", "conflictTitle": "Calibração alterada em outra sessão", "conflictDescription": "Seu ajuste foi mantido. Reabra o caso para carregar a versão atualizada antes de salvar.", "unavailable": "A gravação estará disponível após a integração com o servidor.", "unavailableTitle": "Gravação indisponível", "unavailableDescription": "A integração com o servidor ainda não permite salvar esta calibração.", "saveError": "Não foi possível salvar a calibração.", "saveErrorTitle": "Não foi possível aplicar a calibração", "saveErrorDescription": "Seu ajuste foi mantido. Tente novamente.",
       "remote": {
         "otherEdit": "Conclua ou descarte a avaliação de qualidade antes de ajustar a calibração.",
         "states": { "uncalibrated": "Imagem sem calibração", "editing": "Ajustes não salvos", "saved": "Calibração salva" },
         "loading": "Carregando calibração...", "length": "Comprimento real", "diameter": "Diâmetro real", "unit": "Unidade de medida",
         "limit": "Use uma medida maior que zero, até 1.000 cm (10.000 mm).", "help": "Como ajustar",
         "about": "Sobre a calibração", "sizeHelpLabel": "Sobre a medida real", "sizeHelp": "Selecione na régua o comprimento ou diâmetro conhecido da referência. Para uma medida exata ou fora de 0 a 10 cm, use Outro valor e escolha mm ou cm.",
-        "place": "Posicionar referência", "reposition": "Reposicionar referência", "save": "Salvar calibração",
+        "place": "Posicionar referência", "reposition": "Reposicionar referência", "save": "Confirmar calibração",
         "linePlacementRequired": "As duas pontas precisam caber na imagem para usar Linha. Mova o círculo pelo corpo e tente novamente; o diâmetro atual foi preservado. Se ele não couber, ajuste a referência explicitamente.",
         "keyboard": "No visualizador: setas movem; Alt + setas ajustam o tamanho; Shift amplia o passo. Esc volta a mover a imagem.",
         "saving": "Salvando calibração...", "checking": "Verificando calibração...", "check": "Verificar salvamento", "retry": "Tentar novamente",

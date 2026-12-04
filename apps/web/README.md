@@ -12,15 +12,15 @@ contratos, checklists e fixtures que devem ser preservados.
 ## Identificação da versão publicada
 
 A versão do frontend é definida somente no campo `version` de
-[`package.json`](./package.json). A identificação atual é `0.9.0-web.3`:
-`0.9.0` acompanha o contrato clínico de referência e `web.3` identifica a revisão
-do frontend. Antes de cada nova publicação, incremente a revisão (`web.4`,
-`web.5` etc.), mesmo que a API não mude. Ao alinhar uma nova versão do contrato
+[`package.json`](./package.json). A identificação atual é `0.9.0-web.6`:
+`0.9.0` acompanha o contrato clínico de referência e `web.6` identifica a revisão
+do frontend. Antes de cada nova publicação, incremente a revisão (`web.7`,
+`web.8` etc.), mesmo que a API não mude. Ao alinhar uma nova versão do contrato
 clínico, atualize a base e inicie novamente a revisão do frontend.
 
 O valor é incorporado no build, aparece no rodapé do menu lateral expandido
 e na tela de falha de verificação da sessão. Também pode ser consultado sem
-autenticação em `GET /api/version`, com resposta `{ "version": "0.9.0-web.3" }`
+autenticação em `GET /api/version`, com resposta `{ "version": "0.9.0-web.6" }`
 e `Cache-Control: no-store`. O header `X-App-Version` identifica as respostas do
 Next.js. Estes locais usam a mesma fonte; a API clínica não é consultada para
 determinar a versão do frontend.
@@ -62,8 +62,10 @@ backend, configure `IDENTITY_MODE=local`, `LOCAL_TENANT_ID` e `LOCAL_ACTOR_ID`.
 Não copie esses IDs para o frontend. O modo local não envia Bearer nem pode ser
 usado em produção. A conexão remota usa um token clínico separado.
 
-A origem oficial agora é `https://bwtp7pm5pc.execute-api.us-east-1.amazonaws.com`
-(Swagger em `/docs`, contrato em `/openapi.json`). A publicação de 21/10/2026
+Desde 03/12/2026, a base de testes é o backend de homologação,
+`https://90u8x9culb.execute-api.us-east-2.amazonaws.com`
+(Swagger em `/docs`, contrato em `/openapi.json`). Ele atende só à API clínica:
+`AUTHENTICATION_API_BASE_URL` continua em `https://bwtp7pm5pc.execute-api.us-east-1.amazonaws.com`. A publicação de 21/10/2026
 continua na versão 0.9.0 e mantém os mesmos payloads, mas passou a declarar
 Bearer/JWT nas operações clínicas. Configure essa origem, sem caminho, com
 `CLINICAL_API_IDENTITY_MODE=jwt`. O BFF resolve a sessão geral, consulta as
